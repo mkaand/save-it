@@ -57,6 +57,56 @@ docker compose up -d --no-deps nginx
 Wait for health or running state after each command. Confirm that the Redis
 container ID did not change.
 
+## Release identity versus runtime health
+
+Verify release identity separately from runtime health. A healthy container can
+still run the wrong revision, and matching revisions do not prove that the
+application, worker, or scheduler is operating correctly.
+
+For a source-checkout deployment, record the GitHub default-branch SHA and the
+production checkout SHA, then require them to match before treating the checkout
+as the deployed source revision:
+
+```bash
+git ls-remote <repository-url> refs/heads/main
+git rev-parse HEAD
+```
+
+For each running process that uses the application image, first obtain the
+container's image ID, then inspect that local Docker image for its OCI revision
+label and repository digests. Do not read either value from container labels.
+The application, worker, and scheduler must resolve to the same repository
+digest; when an `org.opencontainers.image.revision` label is present, all three
+image labels must also match the approved source SHA. A missing label is not
+evidence of a matching revision: use the immutable image digest and the
+published release record in that case.
+
+```bash
+for container in media-downloader-app media-downloader-worker media-downloader-scheduler; do
+  image_id="$(docker container inspect --format '{{.Image}}' "$container")"
+  printf '%s container-image-id=%s\n' "$container" "$image_id"
+  docker image inspect --format 'local-image-id={{.Id}} repo-digests={{json .RepoDigests}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id"
+done
+```
+
+The local image ID identifies the image present in Docker's local store; it is
+not the registry manifest digest. Compare `repo-digests` with the immutable
+`sha256:...` digest approved for the deployment, rather than comparing a local
+image ID with a registry digest.
+
+For the optional GHCR deployment, the authoritative runtime identity is the
+approved immutable digest. Confirm that app, worker, and scheduler use the same
+`SAVE_IT_APP_DIGEST`, and compare the Nginx and extractor digests independently
+with the three-image manifest from the same successful publish workflow. Do not
+infer an extractor or infrastructure image revision from the application source
+SHA or label; record each independently versioned image's approved digest or
+version separately. See [the GHCR deployment guide](ghcr-deployment.md) for the
+digest manifest and overlay-specific checks.
+
+After identity checks pass, perform the health and functional checks below.
+Their results are runtime evidence only; they do not replace the source, image,
+or digest comparison above.
+
 Run the production validator from the same persistent project or rollback runtime
 directory used by Compose, supplying the operator's own project path and public
 host:
