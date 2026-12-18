@@ -90,7 +90,7 @@ class DockerUpdaterIntegrationTests(unittest.TestCase):
                     f"  {component}:\n"
                     f"    image: {cls.registry}/save-it-"
                     f"{'app' if component in ('app','worker','scheduler') else component}"
-                    f"@\${{SAVE_IT_{'APP' if component in ('app','worker','scheduler') else component.upper()}_DIGEST}}\n"
+                    f"@${{SAVE_IT_{'APP' if component in ('app','worker','scheduler') else component.upper()}_DIGEST}}\n"
                     f"    container_name: {cls.names[component]}\n"
                     "    command: ['sh', '-c', 'sleep 3600']\n"
                     "    healthcheck:\n"
