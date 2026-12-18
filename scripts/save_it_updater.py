@@ -361,12 +361,12 @@ def rollback(c: dict, state: dict, old: dict, candidate: dict,
         atomic(Path(c["project_dir"], ".env.ghcr"), env_content(old))
         state["active"] = old
         state.setdefault("rejected", {})[candidate["revision"]] = reason[:180]
-        # Persist candidate cleanup intent BEFORE closing the journal.
+        # Never retain a cleanup request for an image restored as active.
+        pending = [ref for ref in state.get("cleanup_pending", [])
+                   if ref not in old["images"].values()]
         state["cleanup_pending"] = list(dict.fromkeys(
-            state.get("cleanup_pending", []) + [
-                ref for ref in candidate["images"].values()
-                if ref not in old["images"].values()
-            ]
+            pending + [ref for ref in candidate["images"].values()
+                       if ref not in old["images"].values()]
         ))
         write_json(state_file, state)
         journal.unlink()
@@ -395,8 +395,13 @@ def recover(c: dict, state: dict, state_file: Path, journal: Path) -> None:
             cleanup(c, state, state_file, journal)
             return
         if state["active"]["revision"] == candidate["revision"]:
-            running_images(candidate)
-            wait_health()
+            try:
+                running_images(candidate)
+                wait_health()
+            except Exception:
+                rollback(c, state, old, candidate, state_file, journal,
+                         "candidate unhealthy after interrupted commit")
+                return
             atomic(Path(c["project_dir"], ".env.ghcr"), env_content(candidate))
             journal.unlink()
             cleanup(c, state, state_file, journal)
