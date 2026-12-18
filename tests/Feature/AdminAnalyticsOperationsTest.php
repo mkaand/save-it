@@ -14,6 +14,7 @@ use App\Services\Reports\OperationalReportService;
 use App\Services\Settings\ApplicationSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -172,7 +173,7 @@ final class AdminAnalyticsOperationsTest extends TestCase
 
     public function test_report_modes_send_now_safely_and_prevent_duplicate_scheduled_periods(): void
     {
-        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-18 21:29:59', 'UTC'));
+        $this->travelTo(Carbon::parse('2026-12-18 21:29:59', 'UTC'));
         $admin = $this->admin();
         Mail::fake();
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => 'localhost']);
@@ -183,7 +184,7 @@ final class AdminAnalyticsOperationsTest extends TestCase
         $this->assertDatabaseCount('admin_report_deliveries', 0);
         Mail::assertSent(OperationalReport::class, 1);
 
-        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-18 21:30:59', 'UTC'));
+        $this->travelTo(Carbon::parse('2026-12-18 21:30:59', 'UTC'));
         app(OperationalReportService::class)->sendDue();
         $this->assertDatabaseCount('admin_report_deliveries', 1);
         $this->assertInstanceOf(AdminReportDelivery::class, AdminReportDelivery::query()->first());
