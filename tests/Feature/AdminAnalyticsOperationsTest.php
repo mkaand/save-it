@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\OperationalReport;
 use App\Models\AdminReportDelivery;
 use App\Models\ApplicationSetting;
 use App\Models\UsageMetricBucket;
@@ -13,6 +14,7 @@ use App\Services\Reports\OperationalReportService;
 use App\Services\Settings\ApplicationSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -171,15 +173,26 @@ final class AdminAnalyticsOperationsTest extends TestCase
 
     public function test_report_modes_send_now_safely_and_prevent_duplicate_scheduled_periods(): void
     {
+        $this->travelTo(Carbon::parse('2026-12-18 21:29:59', 'UTC'));
         $admin = $this->admin();
         Mail::fake();
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => 'localhost']);
-        $this->actingAs($admin)->put('/admin/reports', ['mode' => 'daily', 'recipient' => $admin->email, 'timezone' => 'UTC', 'time' => now('UTC')->format('H:i'), 'weekday' => 1])->assertSessionHasNoErrors();
+        $this->actingAs($admin)->put('/admin/reports', ['mode' => 'daily', 'recipient' => $admin->email, 'timezone' => 'UTC', 'time' => '21:30', 'weekday' => 1])->assertSessionHasNoErrors();
         $this->actingAs($admin)->post('/admin/reports/send')->assertSessionHas('status');
+        Mail::assertSent(OperationalReport::class, 1);
         app(OperationalReportService::class)->sendDue();
+        $this->assertDatabaseCount('admin_report_deliveries', 0);
+        Mail::assertSent(OperationalReport::class, 1);
+
+        $this->travelTo(Carbon::parse('2026-12-18 21:30:59', 'UTC'));
         app(OperationalReportService::class)->sendDue();
         $this->assertDatabaseCount('admin_report_deliveries', 1);
         $this->assertInstanceOf(AdminReportDelivery::class, AdminReportDelivery::query()->first());
+        Mail::assertSent(OperationalReport::class, 2);
+
+        app(OperationalReportService::class)->sendDue();
+        $this->assertDatabaseCount('admin_report_deliveries', 1);
+        Mail::assertSent(OperationalReport::class, 2);
     }
 
     public function test_reports_are_safe_when_mail_is_not_configured(): void
