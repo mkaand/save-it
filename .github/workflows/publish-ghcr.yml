@@ -93,9 +93,9 @@ jobs:
             echo
             echo "| Image | Immutable digest |"
             echo "| --- | --- |"
-            echo "| \`ghcr.io/mkaand/save-it-app\` | \`$APP_DIGEST\` |"
-            echo "| \`ghcr.io/mkaand/save-it-nginx\` | \`$NGINX_DIGEST\` |"
-            echo "| \`ghcr.io/mkaand/save-it-extractor\` | \`$EXTRACTOR_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-app\` | \`$APP_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-nginx\` | \`$NGINX_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-extractor\` | \`$EXTRACTOR_DIGEST\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish signed release manifest when a signing key is configured
