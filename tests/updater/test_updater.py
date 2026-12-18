@@ -183,6 +183,24 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual(updater.load_json(self.state_file)["cleanup_pending"],
                              self.state["cleanup_pending"])
 
+    def test_unhealthy_candidate_after_interrupted_commit_rolls_back(self):
+        self.state["active"] = self.candidate
+        self.state["cleanup_pending"] = [self.old["images"]["app"]]
+        updater.write_json(self.journal, {
+            "old": self.old, "candidate": self.candidate, "phase": "cutover"
+        })
+        updater.write_json(self.state_file, self.state)
+        with patch.object(updater, "running_images",
+                          side_effect=updater.UpdateError("bad candidate")), \
+             patch.object(updater, "cutover"), \
+             patch.object(updater, "cleanup"):
+            updater.recover(self.cfg, self.state, self.state_file, self.journal)
+        self.assertFalse(self.journal.exists())
+        after = updater.load_json(self.state_file)
+        self.assertEqual(after["active"], self.old)
+        self.assertNotIn(self.old["images"]["app"], after["cleanup_pending"])
+        self.assertIn(self.candidate["revision"], after["rejected"])
+
     def test_no_update_does_not_deploy(self):
         with patch.object(updater, "release", return_value=self.old), \
              patch.object(updater, "cutover") as cutover, \
