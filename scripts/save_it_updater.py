@@ -361,16 +361,15 @@ def rollback(c: dict, state: dict, old: dict, candidate: dict,
         atomic(Path(c["project_dir"], ".env.ghcr"), env_content(old))
         state["active"] = old
         state.setdefault("rejected", {})[candidate["revision"]] = reason[:180]
-        write_json(state_file, state)
-        journal.unlink()
-        cleanup(c, state, state_file, journal)
-        # Candidate cleanup is allowed only after verified rollback and journal close.
+        # Persist candidate cleanup intent BEFORE closing the journal.
         state["cleanup_pending"] = list(dict.fromkeys(
             state.get("cleanup_pending", []) + [
                 ref for ref in candidate["images"].values()
                 if ref not in old["images"].values()
             ]
         ))
+        write_json(state_file, state)
+        journal.unlink()
         cleanup(c, state, state_file, journal)
     finally:
         fallback.unlink(missing_ok=True)
@@ -385,13 +384,14 @@ def recover(c: dict, state: dict, state_file: Path, journal: Path) -> None:
                 raise UpdateError("State changed during incomplete image pull")
             running_images(old)
             wait_health()
-            journal.unlink()
             state["cleanup_pending"] = list(dict.fromkeys(
                 state.get("cleanup_pending", []) + [
                     ref for ref in candidate["images"].values()
                     if ref not in old["images"].values()
                 ]
             ))
+            write_json(state_file, state)
+            journal.unlink()
             cleanup(c, state, state_file, journal)
             return
         if state["active"]["revision"] == candidate["revision"]:
