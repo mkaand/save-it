@@ -5,31 +5,31 @@
 services:
   app:
     build: !reset null
-    image: ghcr.io/mkaand/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
+    image: ghcr.io/${SAVE_IT_REGISTRY_OWNER:-mkaand}/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
     labels:
       diun.enable: "false"
 
   worker:
     build: !reset null
-    image: ghcr.io/mkaand/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
+    image: ghcr.io/${SAVE_IT_REGISTRY_OWNER:-mkaand}/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
     labels:
       diun.enable: "false"
 
   scheduler:
     build: !reset null
-    image: ghcr.io/mkaand/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
+    image: ghcr.io/${SAVE_IT_REGISTRY_OWNER:-mkaand}/save-it-app@${SAVE_IT_APP_DIGEST:?Set SAVE_IT_APP_DIGEST to an immutable sha256 digest}
     labels:
       diun.enable: "false"
 
   nginx:
     build: !reset null
-    image: ghcr.io/mkaand/save-it-nginx@${SAVE_IT_NGINX_DIGEST:?Set SAVE_IT_NGINX_DIGEST to an immutable sha256 digest}
+    image: ghcr.io/${SAVE_IT_REGISTRY_OWNER:-mkaand}/save-it-nginx@${SAVE_IT_NGINX_DIGEST:?Set SAVE_IT_NGINX_DIGEST to an immutable sha256 digest}
     labels:
       diun.enable: "false"
 
   extractor:
     build: !reset null
-    image: ghcr.io/mkaand/save-it-extractor@${SAVE_IT_EXTRACTOR_DIGEST:?Set SAVE_IT_EXTRACTOR_DIGEST to an immutable sha256 digest}
+    image: ghcr.io/${SAVE_IT_REGISTRY_OWNER:-mkaand}/save-it-extractor@${SAVE_IT_EXTRACTOR_DIGEST:?Set SAVE_IT_EXTRACTOR_DIGEST to an immutable sha256 digest}
     labels:
       diun.enable: "false"
 

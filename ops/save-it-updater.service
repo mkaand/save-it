@@ -1,0 +1,19 @@
+[Unit]
+Description=Save It signed transactional auto updater
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/media-downloader
+ExecStart=/usr/bin/python3 /opt/media-downloader/scripts/save_it_updater.py --config /etc/save-it-updater/config.json apply
+TimeoutStartSec=30min
+NoNewPrivileges=true
+UMask=0077
+
+# Deployment paths are operator-configurable. Do not use dynamic users or
+# ProtectSystem=strict without explicitly allowing the Compose and state dirs.
+# This unit is an EXAMPLE. Do not enable it until signed bootstrap succeeds.

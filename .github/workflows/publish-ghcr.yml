@@ -23,7 +23,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - name: Check out the exact CI-tested commit
@@ -42,6 +42,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve registry namespace
+        id: registry
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
       - name: Publish application image
         id: app
         uses: docker/build-push-action@v6
@@ -51,7 +55,7 @@ jobs:
           target: app
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/mkaand/save-it-app:sha-${{ github.event.workflow_run.head_sha }}
+          tags: ghcr.io/${{ steps.registry.outputs.owner }}/save-it-app:sha-${{ github.event.workflow_run.head_sha }}
 
       - name: Publish Nginx image
         id: nginx
@@ -62,7 +66,7 @@ jobs:
           target: nginx
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/mkaand/save-it-nginx:sha-${{ github.event.workflow_run.head_sha }}
+          tags: ghcr.io/${{ steps.registry.outputs.owner }}/save-it-nginx:sha-${{ github.event.workflow_run.head_sha }}
 
       - name: Publish extractor image
         id: extractor
@@ -72,10 +76,11 @@ jobs:
           file: ./extractor/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/mkaand/save-it-extractor:sha-${{ github.event.workflow_run.head_sha }}
+          tags: ghcr.io/${{ steps.registry.outputs.owner }}/save-it-extractor:sha-${{ github.event.workflow_run.head_sha }}
 
       - name: Record immutable image digests
         env:
+          REGISTRY_OWNER: ${{ steps.registry.outputs.owner }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           NGINX_DIGEST: ${{ steps.nginx.outputs.digest }}
@@ -88,7 +93,42 @@ jobs:
             echo
             echo "| Image | Immutable digest |"
             echo "| --- | --- |"
-            echo "| \`ghcr.io/mkaand/save-it-app\` | \`$APP_DIGEST\` |"
-            echo "| \`ghcr.io/mkaand/save-it-nginx\` | \`$NGINX_DIGEST\` |"
-            echo "| \`ghcr.io/mkaand/save-it-extractor\` | \`$EXTRACTOR_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-app\` | \`$APP_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-nginx\` | \`$NGINX_DIGEST\` |"
+            echo "| \`ghcr.io/$REGISTRY_OWNER/save-it-extractor\` | \`$EXTRACTOR_DIGEST\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish signed release manifest when a signing key is configured
+        env:
+          SIGNING_KEY_PEM: ${{ secrets.SAVE_IT_SIGNING_KEY_PEM }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_SEQUENCE: ${{ github.event.workflow_run.run_number }}
+          APP_DIGEST: ${{ steps.app.outputs.digest }}
+          NGINX_DIGEST: ${{ steps.nginx.outputs.digest }}
+          EXTRACTOR_DIGEST: ${{ steps.extractor.outputs.digest }}
+        shell: bash
+        run: |
+          if [ -z "$SIGNING_KEY_PEM" ]; then
+            echo "Signing key not configured: GHCR publish succeeded; automatic updater remains disabled."
+            exit 0
+          fi
+          umask 077
+          key_file="$RUNNER_TEMP/save-it-signing-key.pem"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SIGNING_KEY_PEM" > "$key_file"
+          python3 scripts/create_save_it_manifest.py \
+            --repository "$GITHUB_REPOSITORY" --revision "$RELEASE_SHA" \
+            --sequence "$CI_SEQUENCE" \
+            --app-digest "$APP_DIGEST" --nginx-digest "$NGINX_DIGEST" \
+            --extractor-digest "$EXTRACTOR_DIGEST" \
+            --output "$RUNNER_TEMP/save-it-release.json"
+          openssl pkeyutl -sign -inkey "$key_file" -rawin \
+            -in "$RUNNER_TEMP/save-it-release.json" \
+            -out "$RUNNER_TEMP/save-it-release.sig"
+          gh release create "save-it-$RELEASE_SHA" \
+            "$RUNNER_TEMP/save-it-release.json" \
+            "$RUNNER_TEMP/save-it-release.sig" \
+            --title "Save It $RELEASE_SHA" \
+            --notes "Signed immutable image set published after successful main CI." \
+            --target "$RELEASE_SHA" --latest --repo "$GITHUB_REPOSITORY"
