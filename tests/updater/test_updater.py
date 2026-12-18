@@ -151,6 +151,22 @@ class TransactionTests(unittest.TestCase):
             self.assertIn(self.candidate["revision"],
                           updater.load_json(self.state_file)["rejected"])
 
+    def test_interrupted_pull_closes_journal_without_touching_runtime(self):
+        updater.write_json(self.journal, {
+            "old": self.old, "candidate": self.candidate, "phase": "pulling"
+        })
+        updater.write_json(self.state_file, self.state)
+        with patch.object(updater, "running_images"), \
+             patch.object(updater, "wait_health"), \
+             patch.object(updater, "cutover") as cutover, \
+             patch.object(updater, "cleanup"):
+            updater.recover(self.cfg, self.state, self.state_file, self.journal)
+            cutover.assert_not_called()
+            self.assertFalse(self.journal.exists())
+            persisted = updater.load_json(self.state_file)
+            self.assertEqual(persisted["active"], self.old)
+            self.assertIn(self.candidate["images"]["app"], persisted["cleanup_pending"])
+
     def test_failed_recovery_retains_journal(self):
         updater.write_json(self.journal, {"old": self.old, "candidate": self.candidate})
         with patch.object(updater, "cutover", side_effect=updater.UpdateError("failure")):
