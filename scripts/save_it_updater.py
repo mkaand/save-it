@@ -195,7 +195,8 @@ def running_images(m: dict) -> None:
 
 
 def env_content(m: dict) -> bytes:
-    return ("\n".join(f"SAVE_IT_{svc.upper()}_DIGEST={m['images'][svc].rsplit('@', 1)[-1]}"
+    owner = m["repository"].split("/")[0]
+    return ("SAVE_IT_REGISTRY_OWNER=" + owner + "\n" + "\n".join(f"SAVE_IT_{svc.upper()}_DIGEST={m['images'][svc].rsplit('@', 1)[-1]}"
                       for svc in ("app", "nginx", "extractor")) + "\n").encode()
 
 
