@@ -49,6 +49,12 @@ The updater verifies it with an operator-pinned **Ed25519** public key,
 rejects cross-fork sources, unsigned/mutable image tags, rollback/downgrade
 sequences and changed migration fingerprints.
 
+Signed bootstrap tests verify the publisher's Ed25519 signature using the actual
+OpenSSL verification command, including tampered assets, cross-fork manifests,
+wrong signing keys, tag/revision mismatch and preexisting state rejection.
+GitHub API authentication is not forwarded through redirects. Public release
+asset redirects are limited to recognized HTTPS GitHub asset hosts.
+
 **No secret means no signed manifest and no automatic updates.** GHCR publish
 can still succeed, but the updater fails closed. An upstream fork cannot
 replace an installation's source or key just by publishing a matching tag.

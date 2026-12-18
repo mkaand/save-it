@@ -20,6 +20,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 IMAGE_SERVICES = ("app", "worker", "scheduler", "nginx", "extractor")
 RELEASE_SERVICES = ("extractor", "app", "worker", "scheduler", "nginx")
@@ -113,7 +114,7 @@ def validate_manifest(raw: bytes, c: dict) -> dict:
         raise UpdateError("Invalid source revision")
     if type(m.get("sequence")) is not int or m["sequence"] < 1:
         raise UpdateError("Invalid monotonic release sequence")
-    if not isinstance(m.get("database_contract"), str) or not DIGEST.fullmatch("sha256:" + m["database_contract"]):
+    if not isinstance(m.get("database_contract"), str) or not re.fullmatch(r"[a-f0-9]{64}", m["database_contract"]):
         raise UpdateError("Invalid database contract")
     images = m.get("images")
     if not isinstance(images, dict) or set(images) != {"app", "nginx", "extractor"}:
@@ -138,14 +139,40 @@ def verify_signature(raw: bytes, signature: bytes, key: str, state_dir: Path) ->
              "-rawin", "-in", str(body), "-sigfile", str(sig)])
 
 
+class SafeGitHubRedirect(urllib.request.HTTPRedirectHandler):
+    """No credential-bearing redirects and no offsite or downgrade asset redirects."""
+
+    def __init__(self, authenticated: bool) -> None:
+        self.authenticated = authenticated
+        super().__init__()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlsplit(newurl)
+        if self.authenticated or parsed.scheme != "https" or parsed.hostname not in {
+            "github.com", "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com"
+        }:
+            raise UpdateError("Untrusted GitHub release redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def download(url: str, token: str | None = None, limit: int = 128 * 1024) -> bytes:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in (
+        {"api.github.com"} if token else {
+            "github.com", "api.github.com",
+            "release-assets.githubusercontent.com", "objects.githubusercontent.com"
+        }
+    ):
+        raise UpdateError("Untrusted GitHub release URL")
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "save-it-transactional-updater/1",
         **({"Authorization": "Bearer " + token} if token else {}),
     })
     try:
-        with urllib.request.urlopen(req, timeout=15) as response:
+        opener = urllib.request.build_opener(SafeGitHubRedirect(authenticated=bool(token)))
+        with opener.open(req, timeout=15) as response:
             body = response.read(limit + 1)
     except Exception as exc:
         raise UpdateError("Unable to retrieve signed GitHub release") from exc
@@ -159,6 +186,8 @@ def release(c: dict, state_dir: Path, tag: str | None = None) -> dict:
     token = os.environ.get("GITHUB_TOKEN") or None
     suffix = f"tags/{tag}" if tag else "latest"
     info = json.loads(download(f"https://api.github.com/repos/{repo}/releases/{suffix}", token))
+    if not isinstance(info, dict):
+        raise UpdateError("Unexpected GitHub release metadata")
     actual_tag = info.get("tag_name")
     if not isinstance(actual_tag, str) or not re.fullmatch(r"save-it-[a-f0-9]{40}", actual_tag):
         raise UpdateError("GitHub release does not use a SHA-bound tag")
