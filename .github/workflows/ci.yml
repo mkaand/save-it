@@ -163,6 +163,21 @@ jobs:
           assert any(v["source"].endswith("/storage") for v in services["app"]["volumes"])
           PY
 
+  updater-docker-integration:
+    needs: [updater, ghcr-compose]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Run isolated real Docker updater transaction tests
+        env:
+          RUN_SAVE_IT_DOCKER_INTEGRATION: '1'
+        run: python3 -m unittest discover -s tests/updater -p test_docker_integration.py -v
   docker:
     needs: [php, frontend, python]
     runs-on: ubuntu-24.04
