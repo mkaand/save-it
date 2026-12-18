@@ -122,6 +122,9 @@ def validate_manifest(raw: bytes, c: dict) -> dict:
 
 
 def verify_signature(raw: bytes, signature: bytes, key: str, state_dir: Path) -> None:
+    key_info = run(["openssl", "pkey", "-pubin", "-in", key, "-text_pub", "-noout"])
+    if "ED25519" not in key_info.upper():
+        raise UpdateError("Pinned verification key must be Ed25519")
     with tempfile.TemporaryDirectory(prefix=".verify-", dir=state_dir) as tmp:
         body, sig = Path(tmp, "manifest"), Path(tmp, "signature")
         body.write_bytes(raw)
@@ -157,8 +160,10 @@ def release(c: dict, state_dir: Path, tag: str | None = None) -> dict:
     if tag and actual_tag != tag:
         raise UpdateError("Unexpected GitHub release tag")
     base = f"https://github.com/{repo}/releases/download/{actual_tag}"
-    raw = download(base + "/save-it-release.json", token)
-    sig = download(base + "/save-it-release.sig", token, limit=4096)
+    # Release assets are fetched anonymously: never forward an API token over CDN redirects.
+    # Private fork assets are intentionally unsupported until scoped auth is implemented.
+    raw = download(base + "/save-it-release.json")
+    sig = download(base + "/save-it-release.sig", limit=4096)
     verify_signature(raw, sig, c["trusted_public_key"], state_dir)
     m = validate_manifest(raw, c)
     if actual_tag != "save-it-" + m["revision"]:
@@ -336,8 +341,7 @@ def commit_active(c: dict, state: dict, old: dict, new: dict,
         ]
     ))
     write_json(state_file, state)
-    Path(c["project_dir"], ".env.ghcr").write_bytes(env_content(new))
-    os.chmod(Path(c["project_dir"], ".env.ghcr"), 0o600)
+    atomic(Path(c["project_dir"], ".env.ghcr"), env_content(new))
     journal.unlink()
     cleanup(c, state, state_file, journal)
 
@@ -431,14 +435,21 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
         write_json(journal, {"old": old, "candidate": candidate, "phase": "cutover"})
         try:
             cutover(c, stage, old, candidate)
-            commit_active(c, state, old, candidate, state_file, journal)
-            return "UPDATED"
         except Exception as exc:
             try:
                 rollback(c, state, old, candidate, state_file, journal, str(exc))
             except Exception as rollback_exc:
                 raise UpdateError("Update and rollback failed; journal retained") from rollback_exc
             return "ROLLED_BACK"
+        # A commit/cleanup failure is never allowed to roll a healthy cutover back.
+        # If the journal remains, recover it on the next invocation.
+        try:
+            commit_active(c, state, old, candidate, state_file, journal)
+        except Exception as exc:
+            if journal.exists():
+                raise UpdateError("Commit incomplete: journal retained for recovery") from exc
+            return "UPDATED_CLEANUP_PENDING"
+        return "UPDATED"
     finally:
         stage.unlink(missing_ok=True)
 
