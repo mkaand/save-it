@@ -195,10 +195,18 @@ def container(name: str) -> dict:
     return value[0]
 
 
+def image_config_digests(m: dict) -> dict[str, str]:
+    return {name: docker_image(ref)["Id"] for name, ref in m["images"].items()}
+
+
 def running_images(m: dict) -> None:
     for svc in IMAGE_SERVICES:
         image_ref = m["images"]["app" if svc in ("app", "worker", "scheduler") else svc]
         expected_id = docker_image(image_ref)["Id"]
+        expected_config = m.get("oci_config_digests", {}).get(
+            "app" if svc in ("app", "worker", "scheduler") else svc)
+        if expected_config is not None and expected_id != expected_config:
+            raise UpdateError("OCI config digest changed for signed release")
         actual = container(NAMES[svc])
         if actual.get("Image") != expected_id or not actual["State"].get("Running"):
             raise UpdateError(f"Live {svc} does not match signed release")
@@ -340,6 +348,10 @@ def state_files(c: dict) -> tuple[Path, Path, Path, Path]:
 def commit_active(c: dict, state: dict, old: dict, new: dict,
                   state_file: Path, journal: Path) -> None:
     state["active"] = new
+    state["previous"] = [old] + [
+        entry for entry in state.get("previous", [])
+        if entry.get("revision") not in (old["revision"], new["revision"])
+    ][:9]
     state["cleanup_pending"] = list(dict.fromkeys(
         state.get("cleanup_pending", []) + [
             ref for ref in old["images"].values() if ref not in new["images"].values()
@@ -360,6 +372,10 @@ def rollback(c: dict, state: dict, old: dict, candidate: dict,
         cutover(c, fallback, candidate, old)
         atomic(Path(c["project_dir"], ".env.ghcr"), env_content(old))
         state["active"] = old
+        state["previous"] = [
+            entry for entry in state.get("previous", [])
+            if entry.get("revision") != old["revision"]
+        ]
         state.setdefault("rejected", {})[candidate["revision"]] = reason[:180]
         # Never retain a cleanup request for an image restored as active.
         pending = [ref for ref in state.get("cleanup_pending", [])
@@ -421,7 +437,9 @@ def bootstrap(c: dict, m: dict, state_file: Path, journal: Path) -> None:
         raise UpdateError("Compose inspection failed")
     running_images(m)
     wait_health()
-    write_json(state_file, {"format": 1, "active": m, "rejected": {}, "cleanup_pending": []})
+    m["oci_config_digests"] = image_config_digests(m)
+    write_json(state_file, {"format": 1, "active": m, "previous": [],
+                            "rejected": {}, "cleanup_pending": []})
 
 
 def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
@@ -456,6 +474,7 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
         for ref in candidate["images"].values():
             run(["docker", "pull", ref])
             docker_image(ref)
+        candidate["oci_config_digests"] = image_config_digests(candidate)
         check_space(c)
         check_queue()
         write_json(journal, {"old": old, "candidate": candidate, "phase": "cutover"})
