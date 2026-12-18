@@ -227,8 +227,8 @@ class DockerUpdaterIntegrationTests(unittest.TestCase):
 
         def fail_new_only():
             active = updater.container(self.names["app"])
-            new_id = updater.docker_image(self.candidate["images"]["app"])["Id"]
-            if active["Image"] == new_id:
+            old_id = updater.docker_image(self.current_old["images"]["app"])["Id"]
+            if active["Image"] != old_id:
                 raise updater.UpdateError("injected candidate health failure")
             self.fixture_health()
 
