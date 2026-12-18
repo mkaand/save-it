@@ -1,0 +1,7 @@
+{
+  "repository": "example-owner/save-it",
+  "project_dir": "/opt/media-downloader",
+  "state_dir": "/var/lib/save-it-updater",
+  "trusted_public_key": "/etc/save-it-updater/ed25519-public.pem",
+  "minimum_free_bytes": 4294967296
+}
