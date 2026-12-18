@@ -1,0 +1,59 @@
+name: Temporary Composer security lock refresh
+
+on:
+  push:
+    branches: [feature/transactional-auto-updater]
+
+permissions:
+  contents: write
+
+jobs:
+  security-lock:
+    if: contains(github.event.head_commit.message, 'temp: resolve Composer security advisories')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v5
+        with:
+          ref: feature/transactional-auto-updater
+          persist-credentials: true
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Update only affected Composer packages and required dependencies
+        env:
+          COMPOSER_NO_INTERACTION: '1'
+          COMPOSER_NO_AUDIT: '1'
+        run: |
+          composer update \
+            guzzlehttp/guzzle guzzlehttp/psr7 \
+            laravel/framework laravel/pint league/commonmark nesbot/carbon \
+            symfony/error-handler symfony/http-foundation symfony/http-kernel \
+            symfony/mailer symfony/mime symfony/routing vlucas/phpdotenv \
+            --with-all-dependencies --no-install --no-scripts --no-progress --prefer-dist
+      - name: Verify secure lock resolution
+        run: |
+          composer validate --strict
+          composer audit --locked
+          git diff --check
+          git diff --stat -- composer.lock
+          test -z "$(git status --porcelain | grep -v '^ M composer.lock$')" || {
+            echo 'Unexpected modified files outside composer.lock'
+            git status --short
+            exit 1
+          }
+          test -n "$(git status --porcelain -- composer.lock)" || {
+            echo 'No Composer lock changes generated'
+            exit 1
+          }
+      - name: Commit lockfile only to feature branch
+        run: |
+          test "$(git branch --show-current)" = 'feature/transactional-auto-updater'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add composer.lock
+          git commit -m 'fix(security): refresh vulnerable Composer dependencies'
+          git push origin HEAD:refs/heads/feature/transactional-auto-updater
