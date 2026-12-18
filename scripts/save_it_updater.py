@@ -81,6 +81,10 @@ def load_json(path: Path) -> dict:
 
 
 def config(path: Path) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("Updater must run as root to protect the Docker transaction")
+    if path.is_symlink() or path.stat().st_uid != 0 or (path.stat().st_mode & 0o022):
+        raise UpdateError("Updater configuration must be root-owned and not group/world writable")
     c = load_json(path)
     repo = c.get("repository", "")
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo != repo.lower():
@@ -88,8 +92,9 @@ def config(path: Path) -> dict:
     for key in ("project_dir", "state_dir", "trusted_public_key"):
         if not isinstance(c.get(key), str) or not Path(c[key]).is_absolute():
             raise UpdateError(f"Missing absolute {key}")
-    if not Path(c["trusted_public_key"]).is_file():
-        raise UpdateError("Pinned Ed25519 verification public key is missing")
+    pub = Path(c["trusted_public_key"])
+    if not pub.is_file() or pub.is_symlink() or pub.stat().st_uid != 0 or (pub.stat().st_mode & 0o022):
+        raise UpdateError("Pinned Ed25519 key must be root-owned and not writable by others")
     if not Path(c["project_dir"], "docker-compose.ghcr.yml").is_file():
         raise UpdateError("GHCR Compose overlay is missing")
     if type(c.get("minimum_free_bytes", MIN_FREE)) is not int or c.get("minimum_free_bytes", MIN_FREE) < MIN_FREE:
@@ -327,7 +332,7 @@ def cleanup(c: dict, state: dict, state_file: Path, journal: Path) -> None:
 def state_files(c: dict) -> tuple[Path, Path, Path, Path]:
     base = Path(c["state_dir"])
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if base.is_symlink() or (base.stat().st_mode & 0o077):
+    if base.is_symlink() or base.stat().st_uid != 0 or (base.stat().st_mode & 0o077):
         raise UpdateError("State directory must be private and not a symlink")
     return base / "state.json", base / "journal.json", base / "lock", base / "candidate.env"
 
@@ -375,6 +380,20 @@ def recover(c: dict, state: dict, state_file: Path, journal: Path) -> None:
     j = load_json(journal)
     old, candidate = j["old"], j["candidate"]
     try:
+        if j.get("phase") == "pulling":
+            if state["active"]["revision"] != old["revision"]:
+                raise UpdateError("State changed during incomplete image pull")
+            running_images(old)
+            wait_health()
+            journal.unlink()
+            state["cleanup_pending"] = list(dict.fromkeys(
+                state.get("cleanup_pending", []) + [
+                    ref for ref in candidate["images"].values()
+                    if ref not in old["images"].values()
+                ]
+            ))
+            cleanup(c, state, state_file, journal)
+            return
         if state["active"]["revision"] == candidate["revision"]:
             running_images(candidate)
             wait_health()
@@ -427,6 +446,8 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
     if current != future:
         raise UpdateError("Unexpected Compose configuration drift")
     try:
+        # Journal the pull itself: a crash before cutover must not orphan images.
+        write_json(journal, {"old": old, "candidate": candidate, "phase": "pulling"})
         for ref in candidate["images"].values():
             run(["docker", "pull", ref])
             docker_image(ref)
