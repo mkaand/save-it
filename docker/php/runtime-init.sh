@@ -63,4 +63,3 @@ do
         chmod 0664 "$log_file"
     fi
 done
-

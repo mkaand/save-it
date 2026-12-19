@@ -6,4 +6,3 @@
   "trusted_public_key": "/etc/save-it-updater/ed25519-public.pem",
   "minimum_free_bytes": 4294967296
 }
-

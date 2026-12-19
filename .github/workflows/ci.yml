@@ -313,4 +313,3 @@ jobs:
           app_sha="$(docker run --rm --entrypoint sha256sum media-downloader-app:local /var/www/html/public/icons/icon-512.png | cut -d' ' -f1)"
           nginx_sha="$(docker run --rm --entrypoint sha256sum media-downloader-nginx:local /var/www/html/public/icons/icon-512.png | cut -d' ' -f1)"
           test "$app_sha" = "$nginx_sha"
-

@@ -170,4 +170,3 @@ volumes:
     name: "${SAVE_IT_UPDATE_GUARD_VOLUME:-media-downloader-update-guard}"
   redis-data:
     name: media-downloader-redis-data
-

@@ -158,4 +158,3 @@ queued jobs, actual registry pull, and non-owned image preservation.
 This document does not grant permission to merge, install, enable, remove
 legacy images, delete backups, or change production. Those are separate
 operator-approved operations.
-
