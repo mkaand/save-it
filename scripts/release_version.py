@@ -15,7 +15,9 @@ def next_title(pages):
                 continue
             match = re.fullmatch(r'Save It v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', release['name'] or '')
             if not match:
-                continue
+                if release['name'] == 'Save It ' + release['tag_name'][8:]:
+                    continue
+                raise ValueError('invalid release version title')
             version = tuple(map(int, match.groups()))
             if version in versions:
                 raise ValueError('duplicate release version')

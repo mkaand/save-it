@@ -23,6 +23,14 @@ class VersionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             next_title([[release('Save It v1.0.0'), release('Save It v1.0.0', 2)]])
 
+    def test_unexpected_title_fails_closed(self):
+        with self.assertRaises(ValueError):
+            next_title([[release('renamed')]])
+
+    def test_legacy_sha_title_is_ignored(self):
+        old = release('Save It ' + format(1, '040x'))
+        self.assertEqual('Save It v1.0.1', next_title([[old, release('Save It v1.0.0', 2)]]))
+
 
 if __name__ == '__main__':
     unittest.main()
