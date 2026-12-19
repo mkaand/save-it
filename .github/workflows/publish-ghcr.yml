@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ghcr-release-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+  group: save-it-ghcr-release
+  queue: max
 
 jobs:
   publish:
@@ -126,9 +126,11 @@ jobs:
           openssl pkeyutl -sign -inkey "$key_file" -rawin \
             -in "$RUNNER_TEMP/save-it-release.json" \
             -out "$RUNNER_TEMP/save-it-release.sig"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/save-it-releases.json"
+          release_title="$(python3 scripts/release_version.py "$RUNNER_TEMP/save-it-releases.json")"
           gh release create "save-it-$RELEASE_SHA" \
             "$RUNNER_TEMP/save-it-release.json" \
             "$RUNNER_TEMP/save-it-release.sig" \
-            --title "Save It $RELEASE_SHA" \
+            --title "$release_title" \
             --notes "Signed immutable image set published after successful main CI." \
             --target "$RELEASE_SHA" --latest --repo "$GITHUB_REPOSITORY"
