@@ -115,6 +115,9 @@ Ed25519 support. A failed request or missing key causes BLOCKED, not an update.
 
 - The update lock prevents overlapping transactions.
 - Candidate image digests and linux/amd64 platform are verified after pull.
+- Candidate and active application images must contain identical host updater,
+  Compose and systemd-template files. Changes require an operator-reviewed
+  host updater transition; image updates alone do not replace host scripts.
 - The effective Compose configuration must match the current configuration
   in every field except the five application-service image references.
 - The active containers must actually use the pinned image IDs, not merely

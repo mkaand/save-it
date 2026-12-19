@@ -313,6 +313,15 @@ class TrafficGateTests(unittest.TestCase):
             with self.assertRaises(updater.UpdateError):
                 updater.check_queue()
 
+    def test_host_contract_change_requires_review(self):
+        old = manifest("a" * 40, 1)
+        candidate = manifest("b" * 40, 2)
+        with patch.object(updater, "run", side_effect=["same", "same"]):
+            updater.verify_host_contract(old, candidate)
+        with patch.object(updater, "run", side_effect=["old", "new"]):
+            with self.assertRaises(updater.UpdateError):
+                updater.verify_host_contract(old, candidate)
+
     def test_nginx_must_prove_no_active_requests_before_cutover(self):
         header = "sl local_address rem_address st tx_queue rx_queue"
         listening = header + "\n0: 00000000:0050 00000000:0000 0A 00000000:00000000"

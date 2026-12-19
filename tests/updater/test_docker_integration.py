@@ -191,6 +191,7 @@ class DockerUpdaterIntegrationTests(unittest.TestCase):
             patch.object(updater, "TrafficGate", FixtureGate),
             patch.object(updater, "check_queue_runtime"),
             patch.object(updater, "verify_candidate_guard"),
+            patch.object(updater, "verify_host_contract"),
             patch.object(updater, "check_nginx_status"),
         ]
         for guard_patch in self.guard_patches:

@@ -30,6 +30,7 @@ NAMES = {"app": "media-downloader-app", "worker": "media-downloader-worker",
          "scheduler": "media-downloader-scheduler", "nginx": "media-downloader-nginx",
          "extractor": "media-downloader-extractor", "redis": "media-downloader-redis"}
 HEALTH_PATHS = ("/", "/health", "/ready", "/admin/login")
+LOCAL_HTTP_ORIGIN = "http://127.0.0.1:8099"
 SHA = re.compile(r"^[a-f0-9]{40}$")
 DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 REPO = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}$")
@@ -337,7 +338,7 @@ def guard_directory(c: dict) -> Path:
 
 def verify_guard_probe() -> str:
     token = "a" * 48 + "." + "a" * 64
-    req = urllib.request.Request("http://127.0.0.1:8099/api/downloads/" + token)
+    req = urllib.request.Request(LOCAL_HTTP_ORIGIN + "/api/downloads/" + token)
     try:
         urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).close()
     except urllib.error.HTTPError as exc:
@@ -493,6 +494,23 @@ def verify_candidate_guard(c: dict, candidate: dict) -> None:
          candidate["images"]["app"], "-r", lock_test])
 
 
+def verify_host_contract(old: dict, candidate: dict) -> None:
+    # The host updater and Compose files are not replaced by image cutover.
+    # Refuse releases requiring a different host-side contract.
+    paths = ["/var/www/html/" + name for name in (
+        "docker-compose.yml", "docker-compose.ghcr.yml",
+        "scripts/save_it_updater.py",
+        "ops/save-it-updater.service", "ops/save-it-updater.timer",
+        "ops/save-it-updater.config.example.json",
+    )]
+    def hashes(image: str) -> str:
+        return run(["docker", "run", "--rm", "--network", "none", "--read-only",
+                    "--entrypoint", "sha256sum", image, *paths])
+
+    if hashes(old["images"]["app"]) != hashes(candidate["images"]["app"]):
+        raise UpdateError("Host updater or Compose contract changed; manual review required")
+
+
 def check_space(c: dict) -> None:
     root = run(["docker", "info", "--format", "{{.DockerRootDir}}"])
     if shutil.disk_usage(root).free < c.get("minimum_free_bytes", MIN_FREE):
@@ -515,7 +533,7 @@ def health() -> None:
             if item.get("Health", {}).get("Status") != "healthy":
                 raise UpdateError(f"{name} is not healthy")
     for route in HEALTH_PATHS:
-        req = urllib.request.Request("http://127.0.0.1:8099" + route)
+        req = urllib.request.Request(LOCAL_HTTP_ORIGIN + route)
         with urllib.request.urlopen(req, timeout=5) as response:
             if response.status != 200:
                 raise UpdateError(f"HTTP health failed: {route}")
@@ -748,6 +766,7 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
             docker_image(ref)
         candidate["oci_config_digests"] = image_config_digests(candidate)
         check_space(c)
+        verify_host_contract(old, candidate)
         with TrafficGate(c) as gate:
             try:
                 # No new API request can start between these checks and cutover.

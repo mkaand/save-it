@@ -44,6 +44,11 @@ class GuardedStackE2ETest(unittest.TestCase):
         containers = list(names.values())
         names_patch = patch.object(updater, "NAMES", names)
         names_patch.start()
+        with socket.socket() as port_check:
+            port_check.bind(("127.0.0.1", 0))
+            port = port_check.getsockname()[1]
+        origin_patch = patch.object(updater, "LOCAL_HTTP_ORIGIN", f"http://127.0.0.1:{port}")
+        origin_patch.start()
         with tempfile.TemporaryDirectory(prefix="save-it-guard-e2e-") as temp:
             project = Path(temp)
             state_dir = project / "state"
@@ -53,6 +58,7 @@ class GuardedStackE2ETest(unittest.TestCase):
                                       "name: save-it-guard-" + suffix + "\n", 1)
             compose = compose.replace("name: media-downloader-internal", "name: " + network)
             compose = compose.replace("name: media-downloader-redis-data", "name: " + redis_volume)
+            compose = compose.replace("127.0.0.1:8099:80", f"127.0.0.1:{port}:80")
             for service, name in names.items():
                 compose = compose.replace("container_name: media-downloader-" + service,
                                           "container_name: " + name)
@@ -78,10 +84,6 @@ class GuardedStackE2ETest(unittest.TestCase):
             state_file = state_dir / "state.json"
             journal = state_dir / "journal.json"
             try:
-                # Health probes use fixed loopback port 8099; never target an
-                # unrelated instance already listening on that port.
-                with socket.socket() as port_check:
-                    port_check.bind(("127.0.0.1", 8099))
                 cli("docker", "run", "-d", "--name", registry_name,
                     "-p", "127.0.0.1:15098:5000", "registry:2")
                 images = {}
@@ -109,6 +111,13 @@ class GuardedStackE2ETest(unittest.TestCase):
                 candidate = copy.deepcopy(old)
                 candidate.update(revision="b" * 40, sequence=2)
                 candidate["images"]["app"] = candidate_ref
+                incompatible_tag = f"{registry}/save-it-app:incompatible"
+                cli("docker", "build", "-t", incompatible_tag, "-",
+                    stdin="FROM media-downloader-app:local\nRUN echo '# changed' >> /var/www/html/docker-compose.yml\n")
+                incompatible = copy.deepcopy(candidate)
+                incompatible["images"]["app"] = incompatible_tag
+                with self.assertRaisesRegex(updater.UpdateError, "Host updater or Compose"):
+                    updater.verify_host_contract(old, incompatible)
                 updater.atomic(project / ".env.ghcr", updater.env_content(old))
                 updater.compose(cfg, project / ".env.ghcr",
                                 ["up", "-d", "--no-deps", "--no-build"])
@@ -182,6 +191,7 @@ class GuardedStackE2ETest(unittest.TestCase):
                 subprocess.run(["docker", "volume", "rm", volume, redis_volume],
                                capture_output=True, check=False, timeout=30)
                 names_patch.stop()
+                origin_patch.stop()
                 if old_guard is None:
                     os.environ.pop("SAVE_IT_UPDATE_GUARD_VOLUME", None)
                 else:
