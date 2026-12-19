@@ -101,7 +101,9 @@ jobs:
 
       - name: Check Python lint
         working-directory: extractor
-        run: ruff check src tests
+        run: |
+          ruff format --diff src tests || true
+          ruff check src tests
 
       - name: Check Python formatting
         working-directory: extractor

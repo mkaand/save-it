@@ -425,12 +425,14 @@ disabled in production.
 
 ## Provider network, privacy, and cache policy
 
-The X adapter constructs a metadata request from the
-validated numeric status ID and uses `cdn.syndication.twimg.com` as the primary
-metadata host. If it returns 401 or 403, the adapter requests the public post ID
-from the third-party `api.fxtwitter.com` service. This discloses the requested post
-ID and the extractor's source IP to that service; no credentials are forwarded.
-FxTwitter is an independent service and its availability is not guaranteed.
+The X adapter uses the X web GraphQL API as its primary metadata source. It obtains
+a temporary guest token using the public web client bearer and requests the validated
+numeric post ID from `api.x.com`; no user account credentials are used. The guest
+activation and GraphQL operation have a bounded shared deadline. If they fail or the
+returned response lacks the requested post, the adapter requests the post ID from the
+independent third-party `api.fxtwitter.com` service. This discloses the requested post
+ID and the extractor's source IP to that service; X authorization and guest tokens are
+never sent to it. Availability and the X web API format are not guaranteed.
 Returned assets must use `pbs.twimg.com` or `video.twimg.com`. TLS verification
 is mandatory, proxy environment variables are ignored, every redirect target is
 revalidated, DNS answers must be globally routable, redirects are capped at three,

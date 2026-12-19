@@ -64,6 +64,23 @@ class ExtractorClientTest extends TestCase
         $this->assertStringNotContainsString('traceback', strtolower($response->getContent()));
     }
 
+    public function test_x_source_is_limited_to_generic_values(): void
+    {
+        $source = null;
+        Http::fake(function (Request $request) use (&$source) {
+            $payload = $this->xSuccessResponse($request->data()['request_id'], 'video', [self::videoAsset()]);
+            $payload['data']['metadata']['extraction_source'] = $source;
+
+            return Http::response($payload);
+        });
+
+        foreach (['direct' => 'direct', 'alternate' => 'alternate', 'untrusted' => null] as $source => $expected) {
+            $this->postJson('/api/analyze', ['url' => 'https://x.com/example/status/123'])
+                ->assertOk()
+                ->assertJsonPath('data.metadata.extraction_source', $expected);
+        }
+    }
+
     public function test_malformed_x_asset_host_is_rejected_as_invalid_contract(): void
     {
         Http::fake(function (Request $request) {
@@ -1254,3 +1271,4 @@ class ExtractorClientTest extends TestCase
         ];
     }
 }
+

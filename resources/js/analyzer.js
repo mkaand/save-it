@@ -20,6 +20,7 @@ import {
     normalizeXAssets,
     safeResultImageUrl,
     xAssetLabel,
+    xSourceLabel,
 } from './x-result.js';
 import {
     formatDuration,
@@ -320,6 +321,10 @@ export function initAnalyzer() {
             element('span', 'result-pill', data.media_type.replaceAll('_', ' ')),
             element('span', 'result-pill', data.status),
         );
+        const xSource = data.platform === 'x' ? xSourceLabel(data.metadata?.extraction_source) : null;
+        if (xSource) {
+            meta.append(element('span', 'result-pill', xSource));
+        }
 
         const title = element('h3', '', data.title);
         const url = element('p', 'result-url', data.url);
@@ -736,3 +741,4 @@ export function initPage() {
         year.textContent = String(new Date().getFullYear());
     }
 }
+
