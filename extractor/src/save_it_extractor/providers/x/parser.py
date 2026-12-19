@@ -1,6 +1,8 @@
 import html
 import re
+from contextlib import suppress
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -12,6 +14,8 @@ DIMENSIONS = re.compile(r"/([1-9][0-9]{1,4})x([1-9][0-9]{1,4})/")
 
 
 def parse_x_payload(payload: dict[str, Any], expected_id: str) -> tuple[dict, list[dict], str]:
+    if "tweet" in payload:
+        payload = _normalize_fx(payload)
     if str(payload.get("id_str", "")) != expected_id:
         raise ProviderError(
             "provider_response_changed",
@@ -66,6 +70,63 @@ def parse_x_payload(payload: dict[str, Any], expected_id: str) -> tuple[dict, li
         "media_count": len(assets),
     }
     return metadata, assets, media_type
+
+
+def _normalize_fx(payload: dict[str, Any]) -> dict[str, Any]:
+    tweet = payload.get("tweet")
+    if payload.get("code") != 200 or not isinstance(tweet, dict):
+        raise ProviderError("provider_response_changed", "Invalid metadata response.", 502)
+    media = tweet.get("media")
+    items = media.get("all") if isinstance(media, dict) else None
+    if not isinstance(items, list):
+        items = []
+    result = []
+    for item in items[: settings.x_max_assets]:
+        if not isinstance(item, dict) or item.get("type") not in {"photo", "video", "gif"}:
+            continue
+        kind = item["type"]
+        variants = item.get("variants")
+        if not isinstance(variants, list):
+            variants = []
+        if not variants and isinstance(item.get("formats"), list):
+            mime_types = {"mp4": "video/mp4", "m3u8": "application/x-mpegURL"}
+            variants = [
+                {
+                    "url": entry.get("url"),
+                    "bitrate": entry.get("bitrate"),
+                    "content_type": mime_types.get(entry.get("container")),
+                }
+                for entry in item["formats"][: settings.x_max_variants * 2]
+                if isinstance(entry, dict)
+            ]
+        duration = item.get("duration")
+        duration_ms = (
+            int(duration * 1000)
+            if isinstance(duration, (int, float)) and 0 < duration < 86400
+            else None
+        )
+        result.append(
+            {
+                "type": "animated_gif" if kind == "gif" else kind,
+                "media_url_https": item.get("url")
+                if kind == "photo"
+                else item.get("thumbnail_url"),
+                "original_info": {"width": item.get("width"), "height": item.get("height")},
+                "ext_alt_text": item.get("altText"),
+                "video_info": {"duration_millis": duration_ms, "variants": variants},
+            }
+        )
+    created = tweet.get("created_at")
+    if isinstance(created, str):
+        with suppress(ValueError, TypeError, OverflowError):
+            created = parsedate_to_datetime(created).isoformat()
+    return {
+        "id_str": tweet.get("id"),
+        "text": tweet.get("text"),
+        "created_at": created,
+        "user": tweet.get("author"),
+        "mediaDetails": result,
+    }
 
 
 def _asset(raw: Any, order: int) -> dict | None:

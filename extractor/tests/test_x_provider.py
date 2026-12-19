@@ -310,3 +310,89 @@ def test_optional_live_public_x_post() -> None:
     )
     assert result.status == "ready"
     assert result.assets
+
+
+def test_blocked_syndication_falls_back_to_fxtwitter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
+    seen = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.host == "cdn.syndication.twimg.com":
+            return httpx.Response(403)
+        assert request.url.host == "api.fxtwitter.com"
+        assert request.url.path == "/i/status/123"
+        return httpx.Response(
+            200,
+            json={
+                "code": 200,
+                "tweet": {
+                    "id": "123",
+                    "text": "example",
+                    "created_at": "Fri Dec 18 17:13:45 +0000 2026",
+                    "author": {"name": "Author", "screen_name": "author"},
+                    "media": {
+                        "all": [
+                            {
+                                "type": "video",
+                                "width": 1080,
+                                "height": 1640,
+                                "duration": 75.2,
+                                "thumbnail_url": "https://pbs.twimg.com/thumb.jpg",
+                                "variants": [
+                                    {
+                                        "url": "https://video.twimg.com/v/320x484/low.mp4",
+                                        "content_type": "video/mp4",
+                                        "bitrate": 632000,
+                                    },
+                                    {
+                                        "url": "https://video.twimg.com/v/1080x1640/high.mp4",
+                                        "content_type": "video/mp4",
+                                        "bitrate": 10368000,
+                                    },
+                                    {
+                                        "url": "https://evil.example/video.mp4",
+                                        "content_type": "video/mp4",
+                                        "bitrate": 99999999,
+                                    },
+                                ],
+                            }
+                        ]
+                    },
+                },
+            },
+        )
+
+    raw = asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+    metadata, assets, kind = parse_x_payload(raw, "123")
+    assert len(seen) == 2
+    assert kind == "video"
+    assert metadata["published_at"] == "2026-12-18T17:13:45Z"
+    assert assets[0]["duration_ms"] == 75200
+    assert assets[0]["url"].endswith("high.mp4")
+    assert len(assets[0]["variants"]) == 2
+
+
+def test_fxtwitter_photo_gif_and_post_identity() -> None:
+    raw = {
+        "code": 200,
+        "tweet": {
+            "id": "123",
+            "media": {
+                "all": [
+                    {"type": "photo", "url": "https://pbs.twimg.com/media/a.jpg"},
+                    {
+                        "type": "gif",
+                        "thumbnail_url": "https://pbs.twimg.com/thumb.jpg",
+                        "formats": [{"container": "mp4", "url": "https://video.twimg.com/a.mp4"}],
+                    },
+                ]
+            },
+        },
+    }
+    _, assets, kind = parse_x_payload(raw, "123")
+    assert kind == "mixed_media"
+    assert [asset["type"] for asset in assets] == ["image", "animated_gif"]
+    with pytest.raises(ProviderError) as error:
+        parse_x_payload(raw, "999")
+    assert error.value.code == "provider_response_changed"
