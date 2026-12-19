@@ -1,5 +1,6 @@
 import html
 import re
+from contextlib import suppress
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -96,7 +97,11 @@ def _normalize_fx(payload: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(entry, dict)
             ]
         duration = item.get("duration")
-        duration_ms = int(duration * 1000) if isinstance(duration, (int, float)) and 0 < duration < 86400 else None
+        duration_ms = (
+            int(duration * 1000)
+            if isinstance(duration, (int, float)) and 0 < duration < 86400
+            else None
+        )
         result.append({
             "type": "animated_gif" if kind == "gif" else kind,
             "media_url_https": item.get("url") if kind == "photo" else item.get("thumbnail_url"),
@@ -106,10 +111,8 @@ def _normalize_fx(payload: dict[str, Any]) -> dict[str, Any]:
         })
     created = tweet.get("created_at")
     if isinstance(created, str):
-        try:
+        with suppress(ValueError, TypeError, OverflowError):
             created = parsedate_to_datetime(created).isoformat()
-        except (ValueError, TypeError, OverflowError):
-            pass
     return {
         "id_str": tweet.get("id"), "text": tweet.get("text"),
         "created_at": created, "user": tweet.get("author"), "mediaDetails": result,
