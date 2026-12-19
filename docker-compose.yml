@@ -26,6 +26,7 @@ x-app-service: &app-service
     REDIS_PORT: "${REDIS_PORT:-6379}"
     CACHE_STORE: "${CACHE_STORE:-redis}"
     QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
+    SAVE_IT_UPDATE_GUARD_ENABLED: "true"
     SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
     SESSION_CONNECTION: "${SESSION_CONNECTION:-default}"
     LOG_CHANNEL: "${LOG_CHANNEL:-stderr}"
@@ -47,6 +48,7 @@ x-app-service: &app-service
   volumes:
     - ./database:/var/www/html/database
     - ./storage:/var/www/html/storage
+    - update-guard:/run/save-it-update-guard
   networks:
     - internal
   depends_on:
@@ -164,5 +166,7 @@ networks:
     driver: bridge
 
 volumes:
+  update-guard:
+    name: "${SAVE_IT_UPDATE_GUARD_VOLUME:-media-downloader-update-guard}"
   redis-data:
     name: media-downloader-redis-data

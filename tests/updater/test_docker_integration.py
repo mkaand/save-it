@@ -168,12 +168,42 @@ class DockerUpdaterIntegrationTests(unittest.TestCase):
         self.state = {"format": 1, "active": self.current_old,
                       "previous": [], "rejected": {}, "cleanup_pending": []}
         updater.write_json(self.state_file, self.state)
+        # This existing fixture exercises real Compose/Redis transactions with
+        # minimal BusyBox images. Guard behavior has separate tests.
+        class FixtureGate:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def verify_app(self):
+                pass
+
+            def disarm(self):
+                pass
+
+        self.guard_patches = [
+            patch.object(updater, "guard_directory", return_value=self.path),
+            patch.object(updater, "TrafficGate", FixtureGate),
+            patch.object(updater, "check_queue_runtime"),
+            patch.object(updater, "verify_candidate_guard"),
+            patch.object(updater, "verify_host_contract"),
+            patch.object(updater, "check_nginx_status"),
+        ]
+        for guard_patch in self.guard_patches:
+            guard_patch.start()
         self.health_patch = patch.object(updater, "wait_health",
                                          side_effect=self.fixture_health)
         self.health_patch.start()
 
     def tearDown(self):
         self.health_patch.stop()
+        for guard_patch in reversed(self.guard_patches):
+            guard_patch.stop()
         # Reset the fixture to the old release, including after a test failure.
         updater.atomic(self.env_file, updater.env_content(self.current_old))
         self.compose("up", "-d", "--no-deps", "--no-build")

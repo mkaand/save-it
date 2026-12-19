@@ -5,6 +5,22 @@ app_root="${APP_ROOT:-/var/www/html}"
 runtime_user="${RUNTIME_USER:-www-data}"
 runtime_group="${RUNTIME_GROUP:-www-data}"
 
+# This root-owned directory allows application workers to lock, but not replace,
+# the shared inode or the root-only durable maintenance marker.
+guard_dir="/run/save-it-update-guard"
+if [ -d "$guard_dir" ]; then
+    if [ -L "$guard_dir/traffic.lock" ]; then
+        echo "Unsafe update guard lock" >&2
+        exit 1
+    fi
+    if [ ! -f "$guard_dir/traffic.lock" ]; then
+        (umask 022; : > "$guard_dir/traffic.lock")
+    fi
+    chown root:root "$guard_dir" "$guard_dir/traffic.lock"
+    chmod 0755 "$guard_dir"
+    chmod 0644 "$guard_dir/traffic.lock"
+fi
+
 ensure_directory() {
     install -d \
         -m 0775 \

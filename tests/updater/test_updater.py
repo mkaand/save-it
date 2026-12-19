@@ -1,11 +1,14 @@
 """Safety and compatibility tests for the standalone Save It updater."""
 import hashlib
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts import create_save_it_manifest as publisher
@@ -176,12 +179,21 @@ class TransactionTests(unittest.TestCase):
 
     def test_cleanup_failure_does_not_delete_reference(self):
         self.state["cleanup_pending"] = [self.old["images"]["app"]]
-        with patch.object(updater, "removal_safe", return_value=False), \
+        with patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "removal_safe", return_value=False), \
              patch.object(updater, "run") as run:
             updater.cleanup(self.cfg, self.state, self.state_file, self.journal)
             run.assert_not_called()
             self.assertEqual(updater.load_json(self.state_file)["cleanup_pending"],
                              self.state["cleanup_pending"])
+
+    def test_active_traffic_guard_blocks_image_cleanup(self):
+        (self.dir / "active").write_text("update")
+        self.state["cleanup_pending"] = [self.old["images"]["app"]]
+        with patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "removal_safe") as remove:
+            updater.cleanup(self.cfg, self.state, self.state_file, self.journal)
+            remove.assert_not_called()
 
     def test_unhealthy_candidate_after_interrupted_commit_rolls_back(self):
         self.state["active"] = self.candidate
@@ -204,10 +216,131 @@ class TransactionTests(unittest.TestCase):
     def test_no_update_does_not_deploy(self):
         with patch.object(updater, "release", return_value=self.old), \
              patch.object(updater, "cutover") as cutover, \
+             patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "running_images"), \
+             patch.object(updater, "wait_health"), \
              patch.object(updater, "cleanup"):
             result = updater.apply(self.cfg, self.state, self.state_file, self.journal)
             self.assertEqual(result, "NO_UPDATE")
             cutover.assert_not_called()
+
+    def test_bootstrap_busy_queue_clears_new_marker_and_does_not_write_state(self):
+        gate = unittest.mock.MagicMock()
+        context = unittest.mock.MagicMock()
+        context.__enter__.return_value = gate
+        with patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "inspect_config", return_value={"services": {}}), \
+             patch.object(updater, "running_images"), \
+             patch.object(updater, "wait_health"), \
+             patch.object(updater, "TrafficGate", return_value=context), \
+             patch.object(updater, "check_queue_runtime"), \
+             patch.object(updater, "check_queue", side_effect=updater.UpdateError("busy")):
+            with self.assertRaises(updater.UpdateError):
+                updater.bootstrap(self.cfg, self.old, self.state_file, self.journal)
+        gate.disarm.assert_called_once()
+        self.assertFalse(self.state_file.exists())
+
+
+class TrafficGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+        (self.path / "traffic.lock").write_text("")
+        real_fstat = os.fstat
+
+        def owner_for_fixture(fd):
+            actual = real_fstat(fd)
+            return SimpleNamespace(st_uid=0, st_mode=actual.st_mode,
+                                   st_dev=actual.st_dev, st_ino=actual.st_ino)
+
+        for context in (patch.object(updater, "guard_directory", return_value=self.path),
+                        patch.object(updater.os, "fstat", side_effect=owner_for_fixture),
+                        patch.object(updater.TrafficGate, "verify_app")):
+            context.start()
+            self.addCleanup(context.stop)
+
+    def test_active_stream_defers_without_closing_admission(self):
+        with (self.path / "traffic.lock").open("r") as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH)
+            with self.assertRaises(updater.UpdateError):
+                with updater.TrafficGate({}):
+                    self.fail("must not enter while a stream is active")
+        self.assertFalse((self.path / "active").exists())
+
+    def test_marker_survives_failure_and_recovery_can_disarm(self):
+        with self.assertRaises(RuntimeError):
+            with updater.TrafficGate({}):
+                self.assertTrue((self.path / "active").exists())
+                raise RuntimeError("simulated interruption")
+        self.assertTrue((self.path / "active").exists())
+        with updater.TrafficGate({}, probe=False) as gate:
+            gate.disarm()
+        self.assertFalse((self.path / "active").exists())
+
+    def test_marker_survives_process_kill_and_lock_is_released(self):
+        pid = os.fork()
+        if pid == 0:
+            with updater.TrafficGate({}):
+                os.kill(os.getpid(), signal.SIGKILL)
+            os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertTrue(os.WIFSIGNALED(status))
+        self.assertTrue((self.path / "active").exists())
+        with updater.TrafficGate({}, probe=False) as gate:
+            gate.disarm()
+        self.assertFalse((self.path / "active").exists())
+
+    def test_failed_initial_probe_restores_admission(self):
+        with patch.object(updater.TrafficGate, "verify_app", side_effect=updater.UpdateError("not guarded")):
+            with self.assertRaises(updater.UpdateError):
+                with updater.TrafficGate({}):
+                    pass
+        self.assertFalse((self.path / "active").exists())
+
+    def test_queue_runtime_rejects_uninspected_backends(self):
+        data = {"driver": "redis", "redis": {"host": "redis", "database": "0",
+                 "port": "6379", "url_configured": False}}
+        with patch.object(updater, "run", return_value=json.dumps(data)):
+            updater.check_queue_runtime()
+        data["redis"]["database"] = "2"
+        with patch.object(updater, "run", return_value=json.dumps(data)):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_queue_runtime()
+
+    def test_queue_inspection_rejects_nonzero_atomic_result(self):
+        with patch.object(updater, "run", side_effect=["0", "1"]):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_queue()
+
+    def test_host_contract_change_requires_review(self):
+        old = manifest("a" * 40, 1)
+        candidate = manifest("b" * 40, 2)
+        with patch.object(updater, "run", side_effect=["same", "same"]):
+            updater.verify_host_contract(old, candidate)
+        with patch.object(updater, "run", side_effect=["old", "new"]):
+            with self.assertRaises(updater.UpdateError):
+                updater.verify_host_contract(old, candidate)
+
+    def test_nginx_must_prove_no_active_requests_before_cutover(self):
+        header = "sl local_address rem_address st tx_queue rx_queue"
+        listening = header + "\n0: 00000000:0050 00000000:0000 0A 00000000:00000000"
+        idle = "Active connections: 3\nReading: 0 Writing: 1 Waiting: 2"
+        with patch.object(updater, "run", side_effect=[idle, listening, header]):
+            updater.check_nginx_status(require_idle=True)
+        with patch.object(updater, "run", return_value="Active connections: 3\nReading: 0 Writing: 2 Waiting: 1"):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
+        with patch.object(updater, "run", return_value="unknown"):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
+        pending = header + "\n0: 0100007F:0050 0100007F:1234 01 00000001:00000000"
+        with patch.object(updater, "run", side_effect=[idle, pending]):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
+        with patch.object(updater, "run", side_effect=[idle, header, header]):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
 
 
 if __name__ == "__main__":
