@@ -360,6 +360,26 @@ def check_nginx_status(*, require_idle: bool) -> None:
     # keep-alive connections are safe to close; active requests are not.
     if require_idle and (reading != 0 or writing != 1):
         raise UpdateError("Active Nginx request; update deferred")
+    if require_idle:
+        # Nginx can finish writing before all TCP bytes are acknowledged.
+        # A container restart must not discard a still-pending response tail.
+        listening = False
+        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+            lines = run(["docker", "exec", NAMES["nginx"], "cat", table]).splitlines()
+            if not lines or "local_address" not in lines[0]:
+                raise UpdateError("Nginx TCP state cannot be verified")
+            for line in lines[1:]:
+                fields = line.split()
+                if len(fields) < 5 or ":" not in fields[1] or ":" not in fields[4]:
+                    raise UpdateError("Unexpected Nginx TCP state")
+                local_port = int(fields[1].rsplit(":", 1)[1], 16)
+                queued_bytes = int(fields[4].split(":", 1)[0], 16)
+                if local_port == 80 and fields[3] == "0A":
+                    listening = True
+                if local_port == 80 and queued_bytes:
+                    raise UpdateError("Nginx response bytes are pending; update deferred")
+        if not listening:
+            raise UpdateError("Nginx listening socket cannot be verified")
 
 
 class TrafficGate:

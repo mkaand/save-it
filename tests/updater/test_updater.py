@@ -314,12 +314,22 @@ class TrafficGateTests(unittest.TestCase):
                 updater.check_queue()
 
     def test_nginx_must_prove_no_active_requests_before_cutover(self):
-        with patch.object(updater, "run", return_value="Active connections: 3\nReading: 0 Writing: 1 Waiting: 2"):
+        header = "sl local_address rem_address st tx_queue rx_queue"
+        listening = header + "\n0: 00000000:0050 00000000:0000 0A 00000000:00000000"
+        idle = "Active connections: 3\nReading: 0 Writing: 1 Waiting: 2"
+        with patch.object(updater, "run", side_effect=[idle, listening, header]):
             updater.check_nginx_status(require_idle=True)
         with patch.object(updater, "run", return_value="Active connections: 3\nReading: 0 Writing: 2 Waiting: 1"):
             with self.assertRaises(updater.UpdateError):
                 updater.check_nginx_status(require_idle=True)
         with patch.object(updater, "run", return_value="unknown"):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
+        pending = header + "\n0: 0100007F:0050 0100007F:1234 01 00000001:00000000"
+        with patch.object(updater, "run", side_effect=[idle, pending]):
+            with self.assertRaises(updater.UpdateError):
+                updater.check_nginx_status(require_idle=True)
+        with patch.object(updater, "run", side_effect=[idle, header, header]):
             with self.assertRaises(updater.UpdateError):
                 updater.check_nginx_status(require_idle=True)
 

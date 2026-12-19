@@ -123,7 +123,8 @@ Ed25519 support. A failed request or missing key causes BLOCKED, not an update.
   new API requests receive 503 while an atomic Redis queue check confirms no
   pending or reserved work. Unknown queue backends fail closed.
 - Before changing containers, a loopback-only Nginx status probe must also
-  confirm there are no active reads or writes other than the probe itself.
+  confirm there are no active reads or writes other than the probe itself and
+  no pending Nginx TCP send bytes.
 - A persistent marker keeps new API requests blocked after updater interruption
   until recovery validates the active containers and removes the marker.
 - The candidate application's guard is probed in an isolated container before
