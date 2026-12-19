@@ -168,4 +168,3 @@ async def _validate_remote_url(raw_url: str) -> ResolvedRemote:
         raise ProviderError(
             "disallowed_redirect", "X returned an unsafe redirect.", 502
         ) from exception
-

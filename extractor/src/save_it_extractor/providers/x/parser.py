@@ -91,8 +91,11 @@ def _normalize_fx(payload: dict[str, Any]) -> dict[str, Any]:
         if not variants and isinstance(item.get("formats"), list):
             mime_types = {"mp4": "video/mp4", "m3u8": "application/x-mpegURL"}
             variants = [
-                {"url": entry.get("url"), "bitrate": entry.get("bitrate"),
-                 "content_type": mime_types.get(entry.get("container"))}
+                {
+                    "url": entry.get("url"),
+                    "bitrate": entry.get("bitrate"),
+                    "content_type": mime_types.get(entry.get("container")),
+                }
                 for entry in item["formats"][: settings.x_max_variants * 2]
                 if isinstance(entry, dict)
             ]
@@ -102,20 +105,27 @@ def _normalize_fx(payload: dict[str, Any]) -> dict[str, Any]:
             if isinstance(duration, (int, float)) and 0 < duration < 86400
             else None
         )
-        result.append({
-            "type": "animated_gif" if kind == "gif" else kind,
-            "media_url_https": item.get("url") if kind == "photo" else item.get("thumbnail_url"),
-            "original_info": {"width": item.get("width"), "height": item.get("height")},
-            "ext_alt_text": item.get("altText"),
-            "video_info": {"duration_millis": duration_ms, "variants": variants},
-        })
+        result.append(
+            {
+                "type": "animated_gif" if kind == "gif" else kind,
+                "media_url_https": item.get("url")
+                if kind == "photo"
+                else item.get("thumbnail_url"),
+                "original_info": {"width": item.get("width"), "height": item.get("height")},
+                "ext_alt_text": item.get("altText"),
+                "video_info": {"duration_millis": duration_ms, "variants": variants},
+            }
+        )
     created = tweet.get("created_at")
     if isinstance(created, str):
         with suppress(ValueError, TypeError, OverflowError):
             created = parsedate_to_datetime(created).isoformat()
     return {
-        "id_str": tweet.get("id"), "text": tweet.get("text"),
-        "created_at": created, "user": tweet.get("author"), "mediaDetails": result,
+        "id_str": tweet.get("id"),
+        "text": tweet.get("text"),
+        "created_at": created,
+        "user": tweet.get("author"),
+        "mediaDetails": result,
     }
 
 
@@ -266,4 +276,3 @@ def _published_at(value: Any) -> str | None:
 
 def _positive_int(value: Any) -> int | None:
     return value if isinstance(value, int) and value > 0 else None
-
