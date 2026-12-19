@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from scripts import save_it_updater as updater
 
@@ -90,9 +90,17 @@ class SignedBootstrapTests(unittest.TestCase):
         self.assertEqual(result["sequence"], 17)
         self.assertEqual(set(result["images"]), {"app", "nginx", "extractor"})
         (self.root / ".env.ghcr").write_bytes(updater.env_content(result))
+        gate = MagicMock()
+        gate.__enter__.return_value = gate
         with patch.object(updater, "inspect_config", return_value={"services": {}}) as inspect, \
              patch.object(updater, "running_images") as running, \
              patch.object(updater, "wait_health") as health, \
+             patch.object(updater, "guard_directory", return_value=self.root), \
+             patch.object(updater, "TrafficGate", return_value=gate), \
+             patch.object(updater, "check_queue_runtime"), \
+             patch.object(updater, "check_queue"), \
+             patch.object(updater, "check_nginx_status"), \
+             patch.object(updater, "verify_candidate_guard"), \
              patch.object(updater, "image_config_digests", return_value={
                  "app": DIGESTS["app"], "nginx": DIGESTS["nginx"],
                  "extractor": DIGESTS["extractor"]
@@ -180,3 +188,4 @@ class SignedBootstrapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

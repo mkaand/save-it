@@ -14,11 +14,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+import urllib.error
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -266,23 +268,209 @@ def inspect_config(c: dict, env: Path, m: dict) -> dict:
 
 
 def check_queue() -> None:
-    # Default Laravel Redis queue can have a configurable prefix. Inspect both
-    # conventional Redis databases and refuse all unknown queue key types.
+    # Inspect each database atomically: SCAN followed by LLEN can miss a job
+    # moving from a list to a newly-created reserved sorted set mid-check.
+    script = """
+local keys = redis.call('KEYS', '*queues:*')
+if #keys > 200 then return -2 end
+for _, key in ipairs(keys) do
+    local kind = redis.call('TYPE', key).ok
+    if kind == 'list' then
+        if redis.call('LLEN', key) > 0 then return 1 end
+    elseif kind == 'zset' then
+        if redis.call('ZCARD', key) > 0 then return 1 end
+    else
+        return -1
+    end
+end
+return 0
+"""
     for db in ("0", "1"):
-        keys = run(["docker", "exec", NAMES["redis"], "redis-cli", "-n", db,
-                    "--scan", "--pattern", "*queues:*"]).splitlines()
-        if len(keys) > 200:
-            raise UpdateError("Queue key count is unexpectedly high")
-        for key in keys:
-            kind = run(["docker", "exec", NAMES["redis"], "redis-cli", "-n", db, "TYPE", key])
-            if kind == "list":
-                amount = run(["docker", "exec", NAMES["redis"], "redis-cli", "-n", db, "LLEN", key])
-            elif kind == "zset":
-                amount = run(["docker", "exec", NAMES["redis"], "redis-cli", "-n", db, "ZCARD", key])
-            else:
-                raise UpdateError("Unknown queue storage type; update deferred")
-            if int(amount):
-                raise UpdateError("Pending/reserved Redis queue work; update deferred")
+        result = int(run(["docker", "exec", NAMES["redis"], "redis-cli", "--raw",
+                          "-n", db, "EVAL", script, "0"]))
+        if result != 0:
+            raise UpdateError("Queue is busy or cannot be safely inspected")
+
+
+def check_queue_runtime() -> str:
+    # Check the actual bootstrapped Laravel config, not just the Compose defaults.
+    code = (
+        'require "vendor/autoload.php"; $a = require "bootstrap/app.php"; '
+        '$a->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); '
+        '$q = config("queue.connections.redis.connection"); '
+        '$r = config("database.redis.".$q); '
+        'echo json_encode(["driver"=>config("queue.default"),'
+        '"redis"=>["host"=>$r["host"]??null,"url_configured"=>!empty($r["url"]),'
+        '"database"=>$r["database"]??null,"port"=>$r["port"]??null]]);'
+    )
+    databases = set()
+    for service in ("app", "worker"):
+        result = json.loads(run(["docker", "exec", NAMES[service], "php", "-r", code]))
+        redis = result.get("redis")
+        if (result.get("driver") != "redis" or not isinstance(redis, dict)
+                or redis.get("host") != "redis" or redis.get("url_configured")
+                or str(redis.get("database")) not in ("0", "1")
+                or str(redis.get("port")) != "6379"):
+            raise UpdateError("Queue backend cannot be proven safe for this updater")
+        databases.add(str(redis["database"]))
+    if len(databases) != 1:
+        raise UpdateError("Application and worker queue backends differ")
+    return databases.pop()
+
+
+def guard_directory(c: dict) -> Path:
+    name = c.get("guard_volume", "media-downloader-update-guard")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+        raise UpdateError("Invalid guard volume name")
+    volumes = json.loads(run(["docker", "volume", "inspect", name]))
+    if (len(volumes) != 1 or volumes[0].get("Name") != name
+            or volumes[0].get("Driver") != "local"
+            or volumes[0].get("Scope") != "local"
+            or volumes[0].get("Options") not in (None, {})):
+        raise UpdateError("Shared update guard volume is missing")
+    directory = Path(volumes[0]["Mountpoint"])
+    if (directory.is_symlink() or not directory.is_dir()
+            or directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022):
+        raise UpdateError("Update guard directory is unsafe")
+    return directory
+
+
+def verify_guard_probe() -> str:
+    token = "a" * 48 + "." + "a" * 64
+    req = urllib.request.Request("http://127.0.0.1:8099/api/downloads/" + token)
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).close()
+    except urllib.error.HTTPError as exc:
+        db = exc.headers.get("X-Save-It-Queue-DB")
+        if (exc.code == 503 and exc.headers.get("X-Save-It-Update-Guard") == "active"
+                and db in ("0", "1")):
+            return db
+        raise UpdateError("Application update guard was not confirmed") from exc
+    raise UpdateError("Application accepted traffic while update guard was active")
+
+
+def check_nginx_status(*, require_idle: bool) -> None:
+    result = run(["docker", "exec", NAMES["nginx"], "wget", "-q", "-O", "-",
+                  "http://127.0.0.1/_save_it_update_status"])
+    match = re.search(r"Reading:[ ]+([0-9]+)[ ]+Writing:[ ]+([0-9]+)[ ]+Waiting:[ ]+([0-9]+)", result)
+    if not match:
+        raise UpdateError("Nginx activity cannot be verified")
+    reading, writing, _waiting = map(int, match.groups())
+    # This probe itself accounts for exactly one Writing request. Idle
+    # keep-alive connections are safe to close; active requests are not.
+    if require_idle and (reading != 0 or writing != 1):
+        raise UpdateError("Active Nginx request; update deferred")
+
+
+class TrafficGate:
+    def __init__(self, c: dict, *, probe: bool = True) -> None:
+        self.directory = guard_directory(c)
+        self.marker = self.directory / "active"
+        self.lock = self.directory / "traffic.lock"
+        self.fd = None
+        self.probe = probe
+
+    def verify_app(self) -> None:
+        st = os.fstat(self.fd)
+        app = container(NAMES["app"])
+        matches = [m for m in app.get("Mounts", [])
+                   if m.get("Destination") == "/run/save-it-update-guard"
+                   and m.get("Type") == "volume"
+                   and m.get("Source") == str(self.directory)]
+        if len(matches) != 1:
+            raise UpdateError("Application does not share the update guard volume")
+        identity = run(["docker", "exec", NAMES["app"], "stat", "-Lc", "%d:%i",
+                        "/run/save-it-update-guard/traffic.lock"])
+        if identity != f"{st.st_dev}:{st.st_ino}":
+            raise UpdateError("Application and updater guard locks differ")
+        if verify_guard_probe() != check_queue_runtime():
+            raise UpdateError("Live application and worker queue backends differ")
+
+    def __enter__(self):
+        had_marker = self.marker.exists()
+        try:
+            self.fd = os.open(self.lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            st = os.fstat(self.fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+                raise UpdateError("Update guard lock is unsafe")
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise UpdateError("Active application request; update deferred") from exc
+            # A pre-existing marker is retained until transaction recovery succeeds.
+            if not had_marker:
+                atomic(self.marker, b"update in progress\\n")
+            try:
+                if self.probe:
+                    self.verify_app()
+            except Exception:
+                if not had_marker:
+                    self.disarm()
+                raise
+            return self
+        except Exception:
+            self.__exit__()
+            raise
+
+    def disarm(self) -> None:
+        self.marker.unlink()
+        directory = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    def __exit__(self, *_args) -> None:
+        if self.fd is not None:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+
+
+def verify_candidate_guard(c: dict, candidate: dict) -> None:
+    volume = c.get("guard_volume", "media-downloader-update-guard")
+    token = "a" * 48 + "." + "a" * 64
+    php = (
+        'require "vendor/autoload.php"; $a = require "bootstrap/app.php"; '
+        '$k = $a->make(Illuminate\\Contracts\\Http\\Kernel::class); '
+        '$r = $k->handle(Illuminate\\Http\\Request::create("/api/downloads/'
+        + token + '")); '
+        'if ($r->getStatusCode() !== 503 || '
+        '$r->headers->get("X-Save-It-Update-Guard") !== "active") { exit(1); }'
+    )
+    run(["docker", "run", "--rm", "--network", "none", "--read-only",
+         "--mount", f"type=volume,src={volume},dst=/run/save-it-update-guard,readonly",
+         "--env", "SAVE_IT_UPDATE_GUARD_ENABLED=true", "--env", "APP_ENV=testing",
+         "--env", "DB_CONNECTION=sqlite", "--env", "DB_DATABASE=:memory:",
+         "--env", "CACHE_STORE=array", "--env", "SESSION_DRIVER=array",
+         "--env", "LOG_CHANNEL=stderr", "--entrypoint", "php",
+         candidate["images"]["app"], "-r", php])
+    # Exercise the candidate middleware's shared lock with the real PHP
+    # implementation, including a streamed and a binary response.
+    lock_test = (
+        'require "vendor/autoload.php"; $a = require "bootstrap/app.php"; '
+        '$a->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); '
+        'mkdir("/tmp/guard", 0700); '
+        'file_put_contents("/tmp/guard/traffic.lock", ""); '
+        '$g = new App\\Http\\Middleware\\UpdateTrafficGuard; '
+        '$q = Illuminate\\Http\\Request::create("/api/downloads/test"); '
+        '$r = $g->handle($q, fn() => new Symfony\\Component\\HttpFoundation\\StreamedResponse(fn() => null)); '
+        '$p = fopen("/tmp/guard/traffic.lock", "r"); '
+        'if (flock($p, LOCK_EX|LOCK_NB)) { exit(2); } '
+        '$r->sendContent(); if (!flock($p, LOCK_EX|LOCK_NB)) { exit(3); } '
+        'flock($p, LOCK_UN); '
+        'file_put_contents("/tmp/guard/media", "x"); '
+        '$r = $g->handle($q, fn() => new Symfony\\Component\\HttpFoundation\\BinaryFileResponse("/tmp/guard/media")); '
+        '$r->sendContent(); if (flock($p, LOCK_EX|LOCK_NB)) { exit(4); }'
+    )
+    run(["docker", "run", "--rm", "--network", "none", "--read-only",
+         "--tmpfs", "/tmp:rw,noexec,nosuid,size=1m",
+         "--env", "SAVE_IT_UPDATE_GUARD_ENABLED=true",
+         "--env", "SAVE_IT_UPDATE_GUARD_DIR=/tmp/guard", "--env", "APP_ENV=testing",
+         "--env", "DB_CONNECTION=sqlite", "--env", "DB_DATABASE=:memory:",
+         "--env", "CACHE_STORE=array", "--env", "SESSION_DRIVER=array",
+         "--env", "LOG_CHANNEL=stderr", "--entrypoint", "php",
+         candidate["images"]["app"], "-r", lock_test])
 
 
 def check_space(c: dict) -> None:
@@ -460,24 +648,52 @@ def recover(c: dict, state: dict, state_file: Path, journal: Path) -> None:
 def bootstrap(c: dict, m: dict, state_file: Path, journal: Path) -> None:
     if journal.exists() or state_file.exists():
         raise UpdateError("Cannot overwrite existing bootstrap state")
+    if (guard_directory(c) / "active").exists():
+        raise UpdateError("Existing traffic guard marker requires review")
     current = Path(c["project_dir"], ".env.ghcr")
     inspected = inspect_config(c, current, m)
     if not inspected:
         raise UpdateError("Compose inspection failed")
     running_images(m)
     wait_health()
+    with TrafficGate(c) as gate:
+        try:
+            check_queue_runtime()
+            check_queue()
+            verify_candidate_guard(c, m)
+            check_nginx_status(require_idle=True)
+        finally:
+            # Bootstrap never switches containers; a busy queue must not leave
+            # a newly created gate marker behind.
+            gate.disarm()
     m["oci_config_digests"] = image_config_digests(m)
     write_json(state_file, {"format": 1, "active": m, "previous": [],
                             "rejected": {}, "cleanup_pending": []})
 
 
+def recover_guarded(c: dict, state: dict, state_file: Path, journal: Path) -> None:
+    # The current app can be absent after interruption; verify after recovery.
+    with TrafficGate(c, probe=False) as gate:
+        if journal.exists():
+            recover(c, state, state_file, journal)
+        state = load_json(state_file)
+        running_images(state["active"])
+        wait_health()
+        gate.verify_app()
+        verify_candidate_guard(c, state["active"])
+        check_nginx_status(require_idle=False)
+        gate.disarm()
+
+
 def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
-    if journal.exists():
-        recover(c, state, state_file, journal)
+    if journal.exists() or (guard_directory(c) / "active").exists():
+        recover_guarded(c, state, state_file, journal)
         return "RECOVERED"
     old = state["active"]
     candidate = release(c, Path(c["state_dir"]))
     if candidate["revision"] == old["revision"]:
+        running_images(old)
+        wait_health()
         cleanup(c, state, state_file, journal)
         return "NO_UPDATE"
     if candidate["revision"] in state.get("rejected", {}):
@@ -505,25 +721,50 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
             docker_image(ref)
         candidate["oci_config_digests"] = image_config_digests(candidate)
         check_space(c)
-        check_queue()
-        write_json(journal, {"old": old, "candidate": candidate, "phase": "cutover"})
-        try:
-            cutover(c, stage, old, candidate)
-        except Exception as exc:
+        with TrafficGate(c) as gate:
             try:
-                rollback(c, state, old, candidate, state_file, journal, str(exc))
-            except Exception as rollback_exc:
-                raise UpdateError("Update and rollback failed; journal retained") from rollback_exc
-            return "ROLLED_BACK"
-        # A commit/cleanup failure is never allowed to roll a healthy cutover back.
-        # If the journal remains, recover it on the next invocation.
-        try:
-            commit_active(c, state, old, candidate, state_file, journal)
-        except Exception as exc:
-            if journal.exists():
-                raise UpdateError("Commit incomplete: journal retained for recovery") from exc
-            return "UPDATED_CLEANUP_PENDING"
-        return "UPDATED"
+                # No new API request can start between these checks and cutover.
+                check_queue_runtime()
+                check_queue()
+                verify_candidate_guard(c, candidate)
+                check_nginx_status(require_idle=True)
+                write_json(journal, {"old": old, "candidate": candidate, "phase": "cutover"})
+                try:
+                    cutover(c, stage, old, candidate)
+                    gate.verify_app()
+                    check_queue_runtime()
+                    check_nginx_status(require_idle=False)
+                except Exception as exc:
+                    try:
+                        rollback(c, state, old, candidate, state_file, journal, str(exc))
+                    except Exception as rollback_exc:
+                        raise UpdateError("Update and rollback failed; journal retained") from rollback_exc
+                    result = "ROLLED_BACK"
+                else:
+                    # Never undo a healthy cutover because of cleanup failure.
+                    try:
+                        commit_active(c, state, old, candidate, state_file, journal)
+                    except Exception as exc:
+                        if journal.exists():
+                            raise UpdateError("Commit incomplete: journal retained for recovery") from exc
+                        result = "UPDATED_CLEANUP_PENDING"
+                    else:
+                        result = "UPDATED"
+                running_images(state["active"])
+                wait_health()
+                gate.verify_app()
+                check_nginx_status(require_idle=False)
+                gate.disarm()
+                return result
+            except Exception:
+                # Before cutover the old release remains active. Once cutover
+                # begins, retain the marker until durable recovery succeeds.
+                if journal.exists() and load_json(journal).get("phase") == "pulling":
+                    running_images(old)
+                    wait_health()
+                    gate.verify_app()
+                    gate.disarm()
+                raise
     finally:
         stage.unlink(missing_ok=True)
 
@@ -555,16 +796,18 @@ def main() -> int:
                 if state.get("format") != 1 or state.get("active", {}).get("repository") != c["repository"]:
                     raise UpdateError("Invalid or cross-repository updater state")
                 if args.action == "status":
-                    result = "JOURNAL_PENDING" if journal.exists() else "ACTIVE " + state["active"]["revision"]
+                    result = ("JOURNAL_PENDING" if journal.exists()
+                              else "TRAFFIC_GUARD_ACTIVE" if (guard_directory(c) / "active").exists()
+                              else "ACTIVE " + state["active"]["revision"])
                 elif args.action == "recover":
-                    if journal.exists():
-                        recover(c, state, state_file, journal)
+                    if journal.exists() or (guard_directory(c) / "active").exists():
+                        recover_guarded(c, state, state_file, journal)
                         result = "RECOVERED"
                     else:
                         cleanup(c, state, state_file, journal)
                         result = "NO_JOURNAL"
                 elif args.action == "check":
-                    if journal.exists():
+                    if journal.exists() or (guard_directory(c) / "active").exists():
                         raise UpdateError("Incomplete transaction: recover first")
                     candidate = release(c, Path(c["state_dir"]))
                     result = "NO_UPDATE" if candidate["revision"] == state["active"]["revision"] else (
@@ -580,3 +823,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

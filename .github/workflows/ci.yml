@@ -198,11 +198,103 @@ jobs:
           test "$(docker run --rm --entrypoint cat media-downloader-app:local /var/www/html/.release-version)" = "v9.8.7"
           test "$(docker run --rm --entrypoint php media-downloader-app:local -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo config("app.version");')" = "v9.8.7"
 
+      - name: Verify traffic guard in the real application image
+        shell: bash
+        run: |
+          set -eu
+          volume="save-it-guard-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          app="save-it-guard-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          locker="save-it-guard-lock-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tmp="$(mktemp -d)"
+          trap 'docker rm -f "$app" "$locker" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          docker volume create "$volume" >/dev/null
+          docker run --rm -v "$volume:/guard" busybox:1.36 sh -c 'touch /guard/traffic.lock /guard/active'
+          GUARD_VOLUME="$volume" python3 - <<'PY'
+          import os
+          from scripts.save_it_updater import verify_candidate_guard
+          verify_candidate_guard({"guard_volume": os.environ["GUARD_VOLUME"]},
+                                 {"images": {"app": "media-downloader-app:local"}})
+          PY
+          docker run --rm -v "$volume:/guard" busybox:1.36 rm /guard/active
+          docker run -d --name "$app" -p 127.0.0.1:19099:8080 \
+            -v "$volume:/run/save-it-update-guard" \
+            -e SAVE_IT_UPDATE_GUARD_ENABLED=true -e APP_ENV=testing \
+            -e DB_CONNECTION=sqlite -e DB_DATABASE=:memory: -e CACHE_STORE=array \
+            -e SESSION_DRIVER=array -e LOG_CHANNEL=stderr \
+            --entrypoint php media-downloader-app:local artisan serve --host=0.0.0.0 --port=8080 >/dev/null
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19099/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:19099/health >/dev/null
+          token="$(printf 'a%.0s' {1..48}).$(printf 'a%.0s' {1..64})"
+          url="http://127.0.0.1:19099/api/downloads/$token"
+          docker run -d --name "$locker" -v "$volume:/run/save-it-update-guard" \
+            --entrypoint php media-downloader-app:local -r \
+            '$h=fopen("/run/save-it-update-guard/traffic.lock","r"); flock($h, LOCK_EX); file_put_contents("/run/save-it-update-guard/ready","1"); sleep(60);' >/dev/null
+          for i in $(seq 1 30); do
+            if docker exec "$locker" test -f /run/save-it-update-guard/ready; then break; fi
+            sleep 1
+          done
+          docker exec "$locker" test -f /run/save-it-update-guard/ready
+          code="$(curl -sS -D "$tmp/headers" -o /dev/null -w '%{http_code}' "$url")"
+          test "$code" = 503
+          grep -iq '^X-Save-It-Update-Guard: active' "$tmp/headers"
+          docker rm -f "$locker" >/dev/null
+          docker run --rm -v "$volume:/guard" busybox:1.36 touch /guard/active
+          code="$(curl -sS -D "$tmp/headers" -o /dev/null -w '%{http_code}' "$url")"
+          test "$code" = 503
+          grep -iq '^X-Save-It-Update-Guard: active' "$tmp/headers"
+
       - name: Smoke test extractor image
         run: docker run --rm --entrypoint python media-downloader-extractor:local -c "from save_it_extractor.main import app; assert app.title == 'Save It Extractor'"
 
       - name: Validate Nginx configuration
         run: docker run --rm media-downloader-nginx:local nginx -t
+
+      - name: Verify Nginx drain detection with a slow real client
+        shell: bash
+        run: |
+          set -eu
+          net="save-it-drain-net-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          web="save-it-drain-web-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          backend="save-it-drain-backend-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tmp="$(mktemp -d)"
+          trap 'docker rm -f "$web" "$backend" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          truncate -s 64M "$tmp/guard-test.bin"
+          docker network create "$net" >/dev/null
+          docker run -d --name "$backend" --network "$net" --network-alias app \
+            --entrypoint php-fpm media-downloader-app:local -F >/dev/null
+          docker run -d --name "$web" --network "$net" -p 127.0.0.1:19100:80 \
+            -v "$tmp/guard-test.bin:/var/www/html/public/guard-test.bin:ro" \
+            media-downloader-nginx:local >/dev/null
+          for i in $(seq 1 30); do
+            if docker exec "$web" wget -q -O - http://127.0.0.1/_save_it_update_status >/dev/null; then break; fi
+            sleep 1
+          done
+          NGINX_CONTAINER="$web" python3 - <<'PY'
+          import os, subprocess, time
+          from scripts import save_it_updater as updater
+          updater.NAMES["nginx"] = os.environ["NGINX_CONTAINER"]
+          updater.check_nginx_status(require_idle=True)
+          client = subprocess.Popen(["curl", "-fsS", "--limit-rate", "1k",
+                                     "-o", "/dev/null",
+                                     "http://127.0.0.1:19100/guard-test.bin"])
+          try:
+              deadline = time.monotonic() + 15
+              while time.monotonic() < deadline:
+                  try:
+                      updater.check_nginx_status(require_idle=True)
+                  except updater.UpdateError:
+                      break
+                  time.sleep(0.2)
+              else:
+                  raise AssertionError("active slow client was not detected")
+          finally:
+              client.terminate()
+              client.wait(timeout=10)
+          PY
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:19100/_save_it_update_status)" = 403
 
       - name: Validate FFmpeg merge and MP3 conversion
         run: docker run --rm --entrypoint /var/www/html/scripts/validate-ffmpeg.sh media-downloader-app:local
@@ -221,3 +313,4 @@ jobs:
           app_sha="$(docker run --rm --entrypoint sha256sum media-downloader-app:local /var/www/html/public/icons/icon-512.png | cut -d' ' -f1)"
           nginx_sha="$(docker run --rm --entrypoint sha256sum media-downloader-nginx:local /var/www/html/public/icons/icon-512.png | cut -d' ' -f1)"
           test "$app_sha" = "$nginx_sha"
+

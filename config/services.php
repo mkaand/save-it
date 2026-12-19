@@ -45,6 +45,11 @@ return [
         ],
     ],
 
+    'update_guard' => [
+        'enabled' => (bool) env('SAVE_IT_UPDATE_GUARD_ENABLED', false),
+        'directory' => env('SAVE_IT_UPDATE_GUARD_DIR', '/run/save-it-update-guard'),
+    ],
+
     'extractor' => [
         'base_url' => env('EXTRACTOR_BASE_URL', 'http://extractor:8000'),
         'timeout_seconds' => (float) env('EXTRACTOR_TIMEOUT_SECONDS', 15),
@@ -86,3 +91,4 @@ return [
     ],
 
 ];
+

@@ -76,6 +76,10 @@ fork release-asset authentication is intentionally not implemented.
    accessible to the installation. The expected source is set in
    /etc/save-it-updater/config.json; see ops/save-it-updater.config.example.json.
    Keep that config and /var/lib/save-it-updater root-owned and private.
+   Set guard_volume to the same name as SAVE_IT_UPDATE_GUARD_VOLUME in Compose.
+   The guarded application and host updater must be installed together before
+   enabling unattended updates. Existing unguarded installations require a
+   separately supervised admission stop and drain for the first transition.
 4. Supervise a one-time deployment of a **signed** release. Set the GHCR
    namespace and exact three digests in the untracked .env.ghcr file, verify
    the actual running images and Compose overlay, and confirm health/data
@@ -115,9 +119,15 @@ Ed25519 support. A failed request or missing key causes BLOCKED, not an update.
   in every field except the five application-service image references.
 - The active containers must actually use the pinned image IDs, not merely
   reference stale tags. The current Redis container is never recreated.
-- The updater checks Redis queue keys and defers updates when pending or
-  reserved work is seen. If the queue inspection cannot prove idleness, it
-  fails closed. Worker stop grace is still governed by Compose.
+- The shared guard defers while an API response is streaming. Once acquired,
+  new API requests receive 503 while an atomic Redis queue check confirms no
+  pending or reserved work. Unknown queue backends fail closed.
+- Before changing containers, a loopback-only Nginx status probe must also
+  confirm there are no active reads or writes other than the probe itself.
+- A persistent marker keeps new API requests blocked after updater interruption
+  until recovery validates the active containers and removes the marker.
+- The candidate application's guard is probed in an isolated container before
+  cutover and the live application is probed again before traffic is reopened.
 - Image cleanup is limited to explicit signed, fork-owned Save It image
   references that no running or stopped container is using. Shared image
   IDs, unidentified images, infrastructure/Redis, and other applications
@@ -130,10 +140,8 @@ Ed25519 support. A failed request or missing key causes BLOCKED, not an update.
 - Minimum Docker disk free space defaults to 4 GiB. Operators can require
   more with minimum_free_bytes in their local config.
 
-**Known operating limitation:** Queue idleness is checked immediately before
-cutover; a new job can arrive between that check and worker stop. Production
-acceptance must test the full downloader queue/worker lifecycle before enabling
-the timer on a publicly accessible instance. An updater also cannot replace
+Production acceptance must test the full downloader queue/worker lifecycle
+before enabling the timer on a publicly accessible instance. An updater cannot replace
 a data backup: a single SQLite-only checkpoint does not restore Redis, storage
 or .env. Review migration and data-loss risks separately before deployment.
 
@@ -150,3 +158,4 @@ queued jobs, actual registry pull, and non-owned image preservation.
 This document does not grant permission to merge, install, enable, remove
 legacy images, delete backups, or change production. Those are separate
 operator-approved operations.
+
