@@ -296,6 +296,61 @@ jobs:
           PY
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:19100/_save_it_update_status)" = 403
 
+      - name: Verify the host guard against a real Compose stack
+        shell: bash
+        run: |
+          set -eu
+          guard="save-it-compose-guard-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          locker="save-it-compose-lock-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          export SAVE_IT_UPDATE_GUARD_VOLUME="$guard"
+          trap 'docker rm -f "$locker" media-downloader-app media-downloader-worker media-downloader-scheduler media-downloader-nginx media-downloader-extractor media-downloader-redis >/dev/null 2>&1 || true; docker network rm media-downloader-internal >/dev/null 2>&1 || true; docker volume rm "$guard" media-downloader-redis-data >/dev/null 2>&1 || true; rm -f .env' EXIT
+          printf '%s\n' 'APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' > .env
+          docker compose up -d --no-build
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8099/ready >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8099/ready >/dev/null
+          docker run -d --name "$locker" -v "$guard:/run/save-it-update-guard" \
+            --entrypoint php media-downloader-app:local -r \
+            '$h=fopen("/run/save-it-update-guard/traffic.lock","r"); flock($h, LOCK_SH); file_put_contents("/run/save-it-update-guard/reader-ready","1"); sleep(60);' >/dev/null
+          for i in $(seq 1 30); do
+            if docker exec "$locker" test -f /run/save-it-update-guard/reader-ready; then break; fi
+            sleep 1
+          done
+          docker exec "$locker" test -f /run/save-it-update-guard/reader-ready
+          sudo env "PYTHONPATH=$PWD" "TEST_GUARD_VOLUME=$guard" python3 - <<'PY'
+          import os
+          from scripts import save_it_updater as updater
+          config = {"guard_volume": os.environ["TEST_GUARD_VOLUME"]}
+          try:
+              with updater.TrafficGate(config):
+                  raise AssertionError("guard accepted an active reader")
+          except updater.UpdateError as exc:
+              assert "Active application request" in str(exc), str(exc)
+          assert not (updater.guard_directory(config) / "active").exists()
+          PY
+          docker rm -f "$locker" >/dev/null
+          sudo env "PYTHONPATH=$PWD" "TEST_GUARD_VOLUME=$guard" python3 - <<'PY'
+          import os, time
+          from scripts import save_it_updater as updater
+          config = {"guard_volume": os.environ["TEST_GUARD_VOLUME"]}
+          updater.wait_health()
+          with updater.TrafficGate(config) as gate:
+              updater.check_queue()
+              updater.verify_candidate_guard(config, {"images": {"app": "media-downloader-app:local"}})
+              for attempt in range(10):
+                  try:
+                      updater.check_nginx_status(require_idle=True)
+                      break
+                  except updater.UpdateError:
+                      if attempt == 9:
+                          raise
+                      time.sleep(1)
+              gate.disarm()
+          assert not (updater.guard_directory(config) / "active").exists()
+          PY
+
       - name: Validate FFmpeg merge and MP3 conversion
         run: docker run --rm --entrypoint /var/www/html/scripts/validate-ffmpeg.sh media-downloader-app:local
 
