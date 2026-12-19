@@ -15,6 +15,10 @@ return [
 
     'name' => env('APP_NAME', 'Save It'),
 
+    'version' => is_file(base_path('.release-version'))
+        ? trim(file_get_contents(base_path('.release-version')))
+        : 'dev',
+
     /*
     |--------------------------------------------------------------------------
     | Application Environment

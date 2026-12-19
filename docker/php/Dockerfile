@@ -17,6 +17,7 @@ FROM php:8.4.27-fpm-bookworm@sha256:df5a5113e1179ddf4560cd15727eb3812f6457829756
 
 ARG APP_UID=1000
 ARG APP_GID=1000
+ARG SAVE_IT_VERSION=dev
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -51,6 +52,7 @@ RUN composer install \
     --optimize-autoloader
 
 COPY . .
+RUN printf '%s\n' "$SAVE_IT_VERSION" > .release-version
 COPY --from=frontend /app/public ./public
 COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-media-downloader.ini
 COPY docker/php/entrypoint.sh /usr/local/bin/media-downloader-entrypoint

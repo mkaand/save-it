@@ -14,4 +14,5 @@
 @if(session('status'))<div class="alert">{{ session('status') }}</div>@endif
 @if($errors->any())<div class="alert errors" role="alert">{{ $errors->first() }}</div>@endif
 @yield('content')
+<footer class="muted" style="margin-top:24px;font-size:12px">Save It {{ config('app.version') }}</footer>
 </div></body></html>
