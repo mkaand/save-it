@@ -14,6 +14,9 @@ class XProviderAdapter:
         status_id = context.normalized_url.rsplit("/", 1)[-1]
         payload = await self.client.fetch(status_id)
         metadata, assets, media_type = parse_x_payload(payload, status_id)
+        source = payload.get("_save_it_source")
+        if source in {"direct", "alternate"}:
+            metadata["extraction_source"] = source
         capabilities = ["metadata", "media_assets"]
         if any(asset["variants"] for asset in assets):
             capabilities.append("video_variants")

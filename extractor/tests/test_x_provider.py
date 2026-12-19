@@ -194,12 +194,15 @@ def test_network_client_ignores_proxy_environment_and_limits_response(
             json=payload([video()]),
         )
 
-    result = asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+    result = asyncio.run(
+        XMetadataClient(httpx.MockTransport(handler))._fetch_url(
+            "https://api.fxtwitter.com/i/status/123"
+        )
+    )
     assert result["id_str"] == "123"
     assert seen_request is not None
-    assert seen_request.url.host == "cdn.syndication.twimg.com"
+    assert seen_request.url.host == "api.fxtwitter.com"
     assert seen_request.url.scheme == "https"
-    assert "token" in seen_request.url.params
 
 
 def test_redirect_is_revalidated_and_private_dns_is_rejected(
@@ -219,7 +222,11 @@ def test_redirect_is_revalidated_and_private_dns_is_rejected(
         return httpx.Response(302, headers={"location": str(request.url)})
 
     with pytest.raises(ProviderError) as exception:
-        asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+        asyncio.run(
+            XMetadataClient(httpx.MockTransport(handler))._fetch_url(
+                "https://api.fxtwitter.com/i/status/123"
+            )
+        )
 
     assert exception.value.code == "disallowed_redirect"
 
@@ -231,7 +238,11 @@ def test_redirect_to_arbitrary_host_is_rejected(monkeypatch: pytest.MonkeyPatch)
         return httpx.Response(302, headers={"location": "https://example.com/private"})
 
     with pytest.raises(ProviderError) as exception:
-        asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+        asyncio.run(
+            XMetadataClient(httpx.MockTransport(handler))._fetch_url(
+                "https://api.fxtwitter.com/i/status/123"
+            )
+        )
 
     assert exception.value.code == "disallowed_redirect"
 
@@ -252,7 +263,11 @@ def test_metadata_response_size_is_limited(monkeypatch: pytest.MonkeyPatch) -> N
         )
 
     with pytest.raises(ProviderError) as exception:
-        asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+        asyncio.run(
+            XMetadataClient(httpx.MockTransport(handler))._fetch_url(
+                "https://api.fxtwitter.com/i/status/123"
+            )
+        )
 
     assert exception.value.code == "provider_response_too_large"
 
@@ -266,7 +281,11 @@ def test_network_timeout_is_mapped_without_provider_details(
         raise httpx.ReadTimeout("sensitive timeout detail", request=request)
 
     with pytest.raises(ProviderError) as exception:
-        asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+        asyncio.run(
+            XMetadataClient(httpx.MockTransport(handler))._fetch_url(
+                "https://api.fxtwitter.com/i/status/123"
+            )
+        )
 
     assert exception.value.code == "provider_timeout"
     assert "sensitive" not in exception.value.message
@@ -312,13 +331,13 @@ def test_optional_live_public_x_post() -> None:
     assert result.assets
 
 
-def test_blocked_syndication_falls_back_to_fxtwitter(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_blocked_graphql_falls_back_to_fxtwitter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", public_dns)
     seen = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
-        if request.url.host == "cdn.syndication.twimg.com":
+        if request.url.host == "api.x.com":
             return httpx.Response(403)
         assert request.url.host == "api.fxtwitter.com"
         assert request.url.path == "/i/status/123"

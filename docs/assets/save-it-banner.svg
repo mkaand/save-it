@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title desc">
+  <title id="title">Save It</title>
+  <desc id="desc">Save It logo on a dark blue banner with the words Save what matters.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#09111e"/>
+      <stop offset="1" stop-color="#14243a"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#c8ff3d" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#c8ff3d" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="400" rx="24" fill="url(#bg)"/>
+  <circle cx="1080" cy="40" r="280" fill="url(#glow)"/>
+  <path d="M0 312C190 250 316 365 548 305s430-8 732-118v213H0Z" fill="#192c42" opacity=".58"/>
+  <path d="M768 0v400M920 0v400M1072 0v400M1224 0v400M720 100h560M720 200h560M720 300h560" stroke="#c8ff3d" opacity=".07"/>
+  <g transform="translate(112 98) scale(.40)">
+    <rect x="24" y="24" width="464" height="464" rx="112" fill="#c8ff3d"/>
+    <path d="M256 116v158m-70-58 70 70 70-70" fill="none" stroke="#0b1220" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M142 326v30c0 34 28 62 62 62h104c34 0 62-28 62-62v-30" fill="none" stroke="#0b1220" stroke-width="44" stroke-linecap="round"/>
+  </g>
+  <text x="345" y="190" fill="#f5f8ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="78" font-weight="750" letter-spacing="-3">Save It</text>
+  <text x="350" y="240" fill="#b7c8d9" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="26" letter-spacing=".3">Save what matters.</text>
+  <rect x="350" y="273" width="58" height="5" rx="2.5" fill="#c8ff3d"/>
+  <text x="350" y="320" fill="#8fa6bc" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" letter-spacing="2">OPEN SOURCE · SELF-HOSTED</text>
+</svg>

@@ -2,6 +2,12 @@ const MEDIA_HOSTS = new Set(['pbs.twimg.com', 'video.twimg.com']);
 const IMAGE_HOSTS = new Set(['pbs.twimg.com', 'i.ytimg.com']);
 const LOCAL_MEDIA_PATH = /^\/api\/(?:downloads\/[a-z0-9]{48}\.[a-f0-9]{64}|previews\/[a-z0-9]{48})$/;
 
+export function xSourceLabel(value) {
+    if (value === 'direct') return 'Source: X';
+    if (value === 'alternate') return 'Source: Alternative';
+    return null;
+}
+
 function safeUrl(value, hosts) {
     if (typeof value !== 'string') {
         return null;
@@ -122,3 +128,4 @@ export function xAssetLabel(asset) {
 
     return dimensions ? `${type} · ${dimensions}` : type;
 }
+

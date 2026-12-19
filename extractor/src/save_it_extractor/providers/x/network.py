@@ -1,7 +1,8 @@
+import asyncio
 import json
+from contextlib import suppress
 from dataclasses import dataclass
-from hashlib import sha256
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urljoin
 
 import httpx
 
@@ -17,8 +18,9 @@ from save_it_extractor.providers.egress import (
     resolve_allowed_url,
 )
 from save_it_extractor.providers.errors import ProviderError
+from save_it_extractor.providers.x.graphql_client import fetch_graphql
 
-METADATA_HOSTS = frozenset({"cdn.syndication.twimg.com", "api.fxtwitter.com"})
+METADATA_HOSTS = frozenset({"api.fxtwitter.com"})
 ASSET_HOSTS = frozenset({"pbs.twimg.com", "video.twimg.com"})
 
 
@@ -31,18 +33,17 @@ class XMetadataClient:
     transport: httpx.AsyncBaseTransport | None = None
 
     async def fetch(self, status_id: str) -> dict:
-        discriminator = sha256(f"save-it-x-v1:{status_id}".encode()).hexdigest()[:12]
-        query = urlencode({"id": status_id, "lang": "en", "token": discriminator})
-        url = f"https://cdn.syndication.twimg.com/tweet-result?{query}"
-        try:
-            return await self._fetch_url(url)
-        except ProviderError as error:
-            if error.code != "provider_blocked":
-                raise
-        # FxTwitter receives only the public post ID, never user credentials.
-        if not status_id.isascii() or not status_id.isdigit():
+        if not status_id.isascii() or not status_id.isdigit() or len(status_id) > 30:
             raise ProviderError("provider_response_changed", "Invalid post ID.", 502)
-        return await self._fetch_url(f"https://api.fxtwitter.com/i/status/{status_id}")
+        # Leave time inside the outer request deadline for the fallback.
+        with suppress(ProviderError, TimeoutError):
+            async with asyncio.timeout(4):
+                result = await fetch_graphql(status_id, self.transport)
+                result["_save_it_source"] = "direct"
+                return result
+        result = await self._fetch_url(f"https://api.fxtwitter.com/i/status/{status_id}")
+        result["_save_it_source"] = "alternate"
+        return result
 
     async def _fetch_url(self, url: str) -> dict:
         timeout = httpx.Timeout(

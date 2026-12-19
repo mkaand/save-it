@@ -423,6 +423,11 @@ final class ExtractorClient
                 true,
             ),
             'media_count' => $mediaCount,
+            ...($platform === MediaPlatform::X ? [
+                'extraction_source' => in_array($metadata['extraction_source'] ?? null, ['direct', 'alternate'], true)
+                    ? $metadata['extraction_source']
+                    : null,
+            ] : []),
         ];
     }
 

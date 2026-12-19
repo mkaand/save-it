@@ -6,7 +6,14 @@ import {
     safeResultImageUrl,
     safeXMediaUrl,
     xAssetLabel,
+    xSourceLabel,
 } from '../../resources/js/x-result.js';
+
+test('only displays approved generic X source labels', () => {
+    assert.equal(xSourceLabel('direct'), 'Source: X');
+    assert.equal(xSourceLabel('alternate'), 'Source: Alternative');
+    assert.equal(xSourceLabel('unknown'), null);
+});
 
 const previewUrl = `/api/downloads/${'a'.repeat(48)}.${'b'.repeat(64)}`;
 
@@ -91,3 +98,4 @@ test('drops malformed and unsupported assets without throwing', () => {
         thumbnail_url: 'https://pbs.twimg.com/image.jpg',
     }]), []);
 });
+
