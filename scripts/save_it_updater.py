@@ -541,6 +541,12 @@ def removal_safe(ref: str, c: dict) -> bool:
 def cleanup(c: dict, state: dict, state_file: Path, journal: Path) -> None:
     if journal.exists():
         return
+    try:
+        if (guard_directory(c) / "active").exists():
+            return
+    except (UpdateError, OSError, ValueError, KeyError):
+        # An unavailable guard is not evidence that image cleanup is safe.
+        return
     remaining = []
     for ref in state.get("cleanup_pending", []):
         try:
@@ -683,6 +689,7 @@ def recover_guarded(c: dict, state: dict, state_file: Path, journal: Path) -> No
         verify_candidate_guard(c, state["active"])
         check_nginx_status(require_idle=False)
         gate.disarm()
+        cleanup(c, state, state_file, journal)
 
 
 def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
@@ -755,6 +762,7 @@ def apply(c: dict, state: dict, state_file: Path, journal: Path) -> str:
                 gate.verify_app()
                 check_nginx_status(require_idle=False)
                 gate.disarm()
+                cleanup(c, state, state_file, journal)
                 return result
             except Exception:
                 # Before cutover the old release remains active. Once cutover

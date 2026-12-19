@@ -351,6 +351,12 @@ jobs:
           assert not (updater.guard_directory(config) / "active").exists()
           PY
 
+      - name: Run real guarded Compose cutover with an active reader
+        shell: bash
+        run: |
+          sudo env "PYTHONPATH=$PWD" RUN_SAVE_IT_GUARDED_E2E=1 \
+            python3 -m unittest discover -s tests/updater -p test_guarded_stack_e2e.py -v
+
       - name: Validate FFmpeg merge and MP3 conversion
         run: docker run --rm --entrypoint /var/www/html/scripts/validate-ffmpeg.sh media-downloader-app:local
 

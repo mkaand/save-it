@@ -179,12 +179,21 @@ class TransactionTests(unittest.TestCase):
 
     def test_cleanup_failure_does_not_delete_reference(self):
         self.state["cleanup_pending"] = [self.old["images"]["app"]]
-        with patch.object(updater, "removal_safe", return_value=False), \
+        with patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "removal_safe", return_value=False), \
              patch.object(updater, "run") as run:
             updater.cleanup(self.cfg, self.state, self.state_file, self.journal)
             run.assert_not_called()
             self.assertEqual(updater.load_json(self.state_file)["cleanup_pending"],
                              self.state["cleanup_pending"])
+
+    def test_active_traffic_guard_blocks_image_cleanup(self):
+        (self.dir / "active").write_text("update")
+        self.state["cleanup_pending"] = [self.old["images"]["app"]]
+        with patch.object(updater, "guard_directory", return_value=self.dir), \
+             patch.object(updater, "removal_safe") as remove:
+            updater.cleanup(self.cfg, self.state, self.state_file, self.journal)
+            remove.assert_not_called()
 
     def test_unhealthy_candidate_after_interrupted_commit_rolls_back(self):
         self.state["active"] = self.candidate
