@@ -426,8 +426,12 @@ disabled in production.
 ## Provider network, privacy, and cache policy
 
 The X adapter constructs a metadata request from the
-validated numeric status ID and permits `cdn.syndication.twimg.com` as the metadata
-host. Returned assets must use `pbs.twimg.com` or `video.twimg.com`. TLS verification
+validated numeric status ID and uses `cdn.syndication.twimg.com` as the primary
+metadata host. If it returns 401 or 403, the adapter requests the public post ID
+from the third-party `api.fxtwitter.com` service. This discloses the requested post
+ID and the extractor's source IP to that service; no credentials are forwarded.
+FxTwitter is an independent service and its availability is not guaranteed.
+Returned assets must use `pbs.twimg.com` or `video.twimg.com`. TLS verification
 is mandatory, proxy environment variables are ignored, every redirect target is
 revalidated, DNS answers must be globally routable, redirects are capped at three,
 the connect timeout is three seconds, the provider deadline is twelve seconds, and
@@ -476,3 +480,4 @@ semantics remain stable throughout v1.
 
 FastAPI interactive documentation and OpenAPI output are disabled in production.
 They are available only when `EXTRACTOR_ENV` is `local`, `development`, or `testing`.
+

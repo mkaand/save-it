@@ -18,7 +18,7 @@ from save_it_extractor.providers.egress import (
 )
 from save_it_extractor.providers.errors import ProviderError
 
-METADATA_HOSTS = frozenset({"cdn.syndication.twimg.com"})
+METADATA_HOSTS = frozenset({"cdn.syndication.twimg.com", "api.fxtwitter.com"})
 ASSET_HOSTS = frozenset({"pbs.twimg.com", "video.twimg.com"})
 
 
@@ -34,6 +34,17 @@ class XMetadataClient:
         discriminator = sha256(f"save-it-x-v1:{status_id}".encode()).hexdigest()[:12]
         query = urlencode({"id": status_id, "lang": "en", "token": discriminator})
         url = f"https://cdn.syndication.twimg.com/tweet-result?{query}"
+        try:
+            return await self._fetch_url(url)
+        except ProviderError as error:
+            if error.code != "provider_blocked":
+                raise
+        # FxTwitter receives only the public post ID, never user credentials.
+        if not status_id.isascii() or not status_id.isdigit():
+            raise ProviderError("provider_response_changed", "Invalid post ID.", 502)
+        return await self._fetch_url(f"https://api.fxtwitter.com/i/status/{status_id}")
+
+    async def _fetch_url(self, url: str) -> dict:
         timeout = httpx.Timeout(
             settings.x_read_timeout_seconds,
             connect=settings.x_connect_timeout_seconds,
@@ -157,3 +168,4 @@ async def _validate_remote_url(raw_url: str) -> ResolvedRemote:
         raise ProviderError(
             "disallowed_redirect", "X returned an unsafe redirect.", 502
         ) from exception
+
