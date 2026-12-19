@@ -35,4 +35,3 @@ class XProviderAdapter:
             assets=assets,
             capabilities=capabilities,
         )
-

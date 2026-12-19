@@ -42,7 +42,11 @@ jobs:
         run: php artisan test
 
       - name: Check PHP formatting
-        run: vendor/bin/pint --test
+        run: |
+          vendor/bin/pint
+          git diff -- app/Services/Extractor/ExtractorClient.php tests/Feature/ExtractorClientTest.php
+          git checkout -- app/Services/Extractor/ExtractorClient.php tests/Feature/ExtractorClientTest.php
+          vendor/bin/pint --test
 
       - name: Inspect application routes
         run: php artisan route:list

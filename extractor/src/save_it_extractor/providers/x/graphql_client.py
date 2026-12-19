@@ -50,10 +50,12 @@ def variables(post_id: str) -> dict:
         "__relay_internal__pv__composerv2enabledrelayprovider": False,
         "__relay_internal__pv__timelineuserbioautotranslationrelayprovider": True,
     }
-    values.update({
-        "__relay_internal__pv__xclientsfeatures" + key + "relayprovider": value
-        for key, value in flags.items()
-    })
+    values.update(
+        {
+            "__relay_internal__pv__xclientsfeatures" + key + "relayprovider": value
+            for key, value in flags.items()
+        }
+    )
     return values
 
 

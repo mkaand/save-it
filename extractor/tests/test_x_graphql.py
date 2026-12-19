@@ -82,9 +82,7 @@ def test_graphql_primary_obtains_guest_and_checks_post_id(monkeypatch) -> None:
             return httpx.Response(200, json={"guest_token": "123456789"})
         assert request.headers["x-guest-token"] == "123456789"
         assert json.loads(request.url.params["variables"])["focalTweetId"] == "123"
-        return httpx.Response(
-            200, json={"data": {"tweet_results": {"result": tweet("123")}}}
-        )
+        return httpx.Response(200, json={"data": {"tweet_results": {"result": tweet("123")}}})
 
     raw = asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
     assert raw["_save_it_source"] == "direct"
