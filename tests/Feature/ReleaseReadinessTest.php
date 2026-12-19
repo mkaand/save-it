@@ -28,11 +28,15 @@ final class ReleaseReadinessTest extends TestCase
 
     public function test_public_and_authenticated_admin_acceptance_routes_render(): void
     {
-        $this->get('/')->assertOk()->assertSee('data-analyzer-form', false);
+        config(['app.version' => 'v9.8.7']);
+        $this->get('/')->assertOk()->assertSee('data-analyzer-form', false)->assertSee('v9.8.7');
+        $this->get('/admin/login')->assertOk()->assertSee('v9.8.7');
+        $this->get('/admin/forgot-password')->assertOk()->assertSee('v9.8.7');
+        $this->get('/admin/reset-password/test-token')->assertOk()->assertSee('v9.8.7');
 
         $admin = User::factory()->create(['username' => 'admin', 'is_admin' => true, 'password' => Hash::make('secret-password')]);
         foreach (['/admin', '/admin/analytics', '/admin/operations', '/admin/reports', '/admin/settings/geoip', '/admin/profile', '/admin/settings/providers', '/admin/settings/email', '/admin/settings/security'] as $path) {
-            $this->actingAs($admin)->get($path)->assertOk();
+            $this->actingAs($admin)->get($path)->assertOk()->assertSee('v9.8.7');
         }
     }
 

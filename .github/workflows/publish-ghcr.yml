@@ -46,6 +46,21 @@ jobs:
         id: registry
         run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
+      - name: Select release version
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_KEY_PEM: ${{ secrets.SAVE_IT_SIGNING_KEY_PEM }}
+        run: |
+          if [ -z "$SIGNING_KEY_PEM" ]; then
+            echo "version=dev" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/save-it-releases.json"
+          title="$(python3 scripts/release_version.py "$RUNNER_TEMP/save-it-releases.json")"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          echo "version=${title#Save It }" >> "$GITHUB_OUTPUT"
+
       - name: Publish application image
         id: app
         uses: docker/build-push-action@v6
@@ -53,6 +68,8 @@ jobs:
           context: .
           file: ./docker/php/Dockerfile
           target: app
+          build-args: |
+            SAVE_IT_VERSION=${{ steps.release.outputs.version }}
           platforms: linux/amd64
           push: true
           tags: ghcr.io/${{ steps.registry.outputs.owner }}/save-it-app:sha-${{ github.event.workflow_run.head_sha }}
@@ -104,6 +121,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
           CI_SEQUENCE: ${{ github.event.workflow_run.run_number }}
+          RELEASE_TITLE: ${{ steps.release.outputs.title }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           NGINX_DIGEST: ${{ steps.nginx.outputs.digest }}
           EXTRACTOR_DIGEST: ${{ steps.extractor.outputs.digest }}
@@ -126,11 +144,9 @@ jobs:
           openssl pkeyutl -sign -inkey "$key_file" -rawin \
             -in "$RUNNER_TEMP/save-it-release.json" \
             -out "$RUNNER_TEMP/save-it-release.sig"
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/save-it-releases.json"
-          release_title="$(python3 scripts/release_version.py "$RUNNER_TEMP/save-it-releases.json")"
           gh release create "save-it-$RELEASE_SHA" \
             "$RUNNER_TEMP/save-it-release.json" \
             "$RUNNER_TEMP/save-it-release.sig" \
-            --title "$release_title" \
+            --title "$RELEASE_TITLE" \
             --notes "Signed immutable image set published after successful main CI." \
             --target "$RELEASE_SHA" --latest --repo "$GITHUB_REPOSITORY"

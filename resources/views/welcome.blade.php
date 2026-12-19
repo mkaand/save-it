@@ -345,7 +345,7 @@
                 <a href="#privacy">Privacy</a>
             </nav>
             <button class="issue-report-footer-trigger" type="button" data-issue-report-open>Report an issue</button>
-            <p class="copyright">© <span data-current-year></span> Save It</p>
+            <p class="copyright">© <span data-current-year></span> Save It · {{ config('app.version') }}</p>
         </div>
     </footer>
 
