@@ -12,6 +12,7 @@ final class DownloadException extends RuntimeException
         string $message,
         /** @var array<string, string> */
         public readonly array $headers = [],
+        public readonly ?int $upstreamStatus = null,
     ) {
         parent::__construct($message);
     }

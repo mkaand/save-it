@@ -105,6 +105,7 @@ def test_graphql_failure_falls_back_without_sending_auth(monkeypatch) -> None:
     result = asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
     assert result["tweet"]["id"] == "123"
     assert result["_save_it_source"] == "alternate"
+    assert result["_save_it_primary_failure"]["upstream_status"] == 403
 
 
 def test_graphql_timeout_uses_fallback(monkeypatch) -> None:
@@ -120,3 +121,16 @@ def test_graphql_timeout_uses_fallback(monkeypatch) -> None:
     with patch("save_it_extractor.providers.x.network.fetch_graphql", side_effect=timeout):
         result = asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
     assert result["tweet"]["id"] == "123"
+
+
+def test_both_x_sources_fail_with_diagnostic(monkeypatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403 if request.url.host == "api.x.com" else 429)
+
+    with pytest.raises(ProviderError) as error:
+        asyncio.run(XMetadataClient(httpx.MockTransport(handler)).fetch("123"))
+    assert error.value.details["source"] == "alternate"
+    assert error.value.details["upstream_status"] == 429
+    assert error.value.details["primary_failure"]["upstream_status"] == 403

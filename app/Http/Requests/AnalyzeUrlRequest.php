@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Services\Analytics\UsageMetrics;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AnalyzeUrlRequest extends FormRequest
@@ -20,6 +22,15 @@ class AnalyzeUrlRequest extends FormRequest
             'url' => ['bail', 'required', 'string', 'max:2048'],
             'cf-turnstile-response' => ['nullable', 'string', 'max:2048'],
         ];
+    }
+
+    protected function failedValidation(Validator $validator)
+    {
+        app(UsageMetrics::class)->record($this, 'analyze', false, 'unknown', 'validation_error', [
+            'message' => 'Submitted analysis request failed validation.', 'http_status' => 422,
+        ]);
+
+        parent::failedValidation($validator);
     }
 
     /**

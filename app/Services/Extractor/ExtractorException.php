@@ -11,6 +11,7 @@ final class ExtractorException extends RuntimeException
         public readonly int $httpStatus,
         public readonly string $requestId,
         string $message,
+        public readonly array $diagnostic = [],
     ) {
         parent::__construct($message);
     }

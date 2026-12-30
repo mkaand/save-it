@@ -62,6 +62,33 @@
     @endforeach
     <tr><td height="16" style="font-size:0; line-height:16px;">&nbsp;</td></tr>
     <tr><td class="report-card" bgcolor="#ffffff" style="padding:28px; border:1px solid #e3e9f1; border-radius:16px; background:#ffffff;">
+        <h2 style="margin:0 0 8px; color:#11233f; font-size:19px;">Detailed Error Log</h2>
+        <p style="margin:0 0 12px; color:#68758a; font-size:13px; line-height:20px;">{{ $report['error_detail_count'] }} diagnostic events, including recovered primary failures and background jobs. These may differ from the aggregate error count.</p>
+        @if($report['error_details_missing'] > 0)
+            <p style="color:#92400e; font-size:13px;">At least {{ $report['error_details_missing'] }} aggregate errors have no matching diagnostic record. Historical URLs were not retained.</p>
+        @endif
+        @if($report['error_details_incomplete'])
+            <p style="color:#92400e; font-size:13px;">Some diagnostic records may be missing (storage limit, unreadable or incomplete journal).</p>
+        @endif
+        @if($report['error_csv'] !== null)
+            <p style="font-size:13px;">Showing the first 10 events. The attached save-it-error-details.csv contains all retained events for this period.</p>
+        @endif
+        @forelse($report['error_details'] as $event)
+            <div style="padding:14px 0; border-top:1px solid #e3e9f1; font-size:13px; line-height:20px; overflow-wrap:anywhere; word-break:break-word;">
+                <strong style="color:#92400e;">{{ $event['code'] }}</strong> · {{ $event['time'] }}<br>
+                <strong>Submitted URL:</strong> {{ $event['url'] ?? 'Unavailable' }}<br>
+                <strong>Provider:</strong> {{ $event['provider'] }} · <strong>Operation:</strong> {{ $event['operation'] }}<br>
+                <strong>Extractor:</strong> {{ $event['source'] }} · <strong>Fallback:</strong> {{ $event['fallback'] }}<br>
+                <strong>Error:</strong> {{ $event['message'] }}<br>
+                <strong>HTTP status:</strong> {{ $event['http_status'] ?? 'Unknown' }} · <strong>Upstream status:</strong> {{ $event['upstream_status'] ?? 'Unknown' }}<br>
+                <strong>Request ID:</strong> {{ $event['request_id'] }} · <strong>Version:</strong> {{ $event['version'] }}
+            </div>
+        @empty
+            <p style="font-size:13px;">No detailed error records available for this period.</p>
+        @endforelse
+    </td></tr>
+    <tr><td height="16" style="font-size:0; line-height:16px;">&nbsp;</td></tr>
+    <tr><td class="report-card" bgcolor="#ffffff" style="padding:28px; border:1px solid #e3e9f1; border-radius:16px; background:#ffffff;">
         <h2 style="margin:0 0 8px; color:#11233f; font-size:19px;">System &amp; operations</h2>
         <p style="margin:0 0 16px; color:#68758a; font-size:13px; line-height:20px;">Current snapshot at generation time, independent of the reporting period.</p>
         <table width="100%" cellpadding="0" cellspacing="0" style="width:100%; font-size:14px; border-collapse:collapse;">
@@ -74,8 +101,8 @@
         </table>
     </td></tr>
     <tr><td style="padding:24px 16px; color:#68758a; font-size:12px; line-height:20px; text-align:center;">
-        <strong style="color:#34425a;">Save It · Privacy-first reporting</strong><br>
-        Aggregate metrics only. Analytics do not retain raw visitor IP addresses, submitted URLs, media URLs or tokens. Historical unknown country records stay unknown.
+        <strong style="color:#34425a;">Save It · Operational diagnostics</strong><br>
+        Aggregate usage metrics and private error diagnostics. Submitted URLs are retained on the server for up to 30 days (access secrets masked); raw visitor IPs and download tokens are not included. Reports are for the configured administrator only.
     </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

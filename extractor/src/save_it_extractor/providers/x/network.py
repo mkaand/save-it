@@ -1,6 +1,5 @@
 import asyncio
 import json
-from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -36,13 +35,30 @@ class XMetadataClient:
         if not status_id.isascii() or not status_id.isdigit() or len(status_id) > 30:
             raise ProviderError("provider_response_changed", "Invalid post ID.", 502)
         # Leave time inside the outer request deadline for the fallback.
-        with suppress(ProviderError, TimeoutError):
+        try:
             async with asyncio.timeout(4):
                 result = await fetch_graphql(status_id, self.transport)
                 result["_save_it_source"] = "direct"
                 return result
-        result = await self._fetch_url(f"https://api.fxtwitter.com/i/status/{status_id}")
+        except ProviderError as error:
+            primary = {
+                "code": error.code,
+                "message": error.message,
+                "upstream_status": error.details.get("upstream_status"),
+            }
+        except TimeoutError:
+            primary = {
+                "code": "provider_timeout",
+                "message": "Primary X extraction exceeded its deadline.",
+                "upstream_status": None,
+            }
+        try:
+            result = await self._fetch_url(f"https://api.fxtwitter.com/i/status/{status_id}")
+        except ProviderError as error:
+            error.details.update(provider="x", source="alternate", primary_failure=primary)
+            raise
         result["_save_it_source"] = "alternate"
+        result["_save_it_primary_failure"] = primary
         return result
 
     async def _fetch_url(self, url: str) -> dict:
@@ -90,24 +106,28 @@ class XMetadataClient:
                                 "rate_limited_upstream",
                                 "X is temporarily rate limiting metadata requests.",
                                 503,
+                                {"upstream_status": response.status_code},
                             )
                         if response.status_code in {401, 403}:
                             raise ProviderError(
                                 "provider_blocked",
                                 "X did not allow this public metadata request.",
                                 503,
+                                {"upstream_status": response.status_code},
                             )
                         if response.status_code == 404:
                             raise ProviderError(
                                 "post_unavailable",
                                 "The X post is unavailable.",
                                 422,
+                                {"upstream_status": response.status_code},
                             )
                         if response.status_code != 200:
                             raise ProviderError(
                                 "upstream_unavailable",
                                 "X metadata is temporarily unavailable.",
                                 503,
+                                {"upstream_status": response.status_code},
                             )
 
                         if "json" not in content_type(response.headers.get("content-type", "")):
@@ -115,6 +135,7 @@ class XMetadataClient:
                                 "provider_response_changed",
                                 "X returned an unexpected metadata response.",
                                 502,
+                                {"upstream_status": response.status_code},
                             )
 
                         try:

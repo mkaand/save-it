@@ -2,6 +2,7 @@
 
 namespace App\Services\Operations;
 
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Downloads\ShareMediaPreparationStore;
 use App\Services\Previews\RecentPreviewStore;
 use App\Services\Runtime\RuntimeArtifactCleanup;
@@ -51,6 +52,7 @@ final class OperationsService
     public function cleanup(): void
     {
         app(RuntimeArtifactCleanup::class)->downloads();
+        app(OperationalErrors::class)->cleanup();
         app(ShareMediaPreparationStore::class)->cleanupExpired();
         app(RecentPreviewStore::class)->cleanupExpired();
 

@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Downloads\DownloadAssetStore;
 use App\Services\Downloads\DownloadException;
 use App\Services\Downloads\DownloadJobStore;
@@ -57,6 +58,9 @@ final class PrepareDownloadJob implements ShouldQueue
                     default => [],
                 },
                 ...$result,
+                'diagnostic_url' => $this->plan['diagnostic_url'] ?? $this->plan['normalized_url'] ?? null,
+                'diagnostic_request_id' => $this->plan['diagnostic_request_id'] ?? null,
+                'diagnostic_source' => $this->plan['diagnostic_source'] ?? null,
             ]);
             $jobs->update($this->jobId, [
                 'status' => 'ready',
@@ -66,6 +70,7 @@ final class PrepareDownloadJob implements ShouldQueue
                 'size' => $result['size'],
             ]);
         } catch (Throwable $exception) {
+            $this->recordFailure($exception);
             $jobs->update($this->jobId, [
                 'status' => 'failed',
                 'stage' => 'Failed',
@@ -84,8 +89,19 @@ final class PrepareDownloadJob implements ShouldQueue
         }
     }
 
+    private function recordFailure(?Throwable $exception): void
+    {
+        app(OperationalErrors::class)->record('download_job', $this->plan['provider'] ?? 'unknown', $exception instanceof DownloadException ? $exception->publicCode : 'job_failed', [
+            ...OperationalErrors::assetContext($this->plan),
+            'message' => $exception instanceof DownloadException ? $exception->getMessage() : 'Download job failed: '.($exception ? $exception::class : 'unknown'),
+            'http_status' => $exception instanceof DownloadException ? $exception->httpStatus : null,
+            'upstream_status' => $exception instanceof DownloadException ? $exception->upstreamStatus : null,
+        ]);
+    }
+
     public function failed(?Throwable $exception): void
     {
+        $this->recordFailure($exception);
         // Worker timeout/termination may bypass the pipeline's catch block.
         $directory = $this->plan['_directory'] ?? null;
         if (($this->plan['mode'] ?? null) === 'youtube_merge' && is_string($directory)

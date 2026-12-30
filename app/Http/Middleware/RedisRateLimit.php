@@ -21,7 +21,9 @@ final class RedisRateLimit
         try {
             if (RateLimiter::tooManyAttempts($key, $limit)) {
                 $retryAfter = max(1, RateLimiter::availableIn($key));
-                app(UsageMetrics::class)->record($request, 'rate_limit_hit', false, 'unknown', 'rate_limited');
+                app(UsageMetrics::class)->record($request, 'rate_limit_hit', false, 'unknown', 'rate_limited', [
+                    'message' => 'Request rate limit exceeded.', 'http_status' => 429,
+                ]);
 
                 return $this->limited($retryAfter);
             }

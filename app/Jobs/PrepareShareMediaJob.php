@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Downloads\DownloadException;
 use App\Services\Downloads\ShareMediaPreparationJobStore;
 use App\Services\Downloads\ShareMediaPreparationService;
@@ -22,6 +23,7 @@ final class PrepareShareMediaJob implements ShouldQueue
 
     public function handle(ShareMediaPreparationJobStore $jobs, ShareMediaPreparationService $preparations): void
     {
+        $asset = null;
         try {
             $state = $jobs->get($this->jobId);
             $asset = $state['asset'] ?? null;
@@ -46,6 +48,7 @@ final class PrepareShareMediaJob implements ShouldQueue
                 'asset' => null,
             ]);
         } catch (Throwable $exception) {
+            $this->recordFailure(is_array($asset) ? $asset : [], $exception);
             try {
                 $this->markFailed($jobs, $exception);
             } catch (Throwable) {
@@ -57,10 +60,23 @@ final class PrepareShareMediaJob implements ShouldQueue
     public function failed(Throwable $exception): void
     {
         try {
-            $this->markFailed(app(ShareMediaPreparationJobStore::class), $exception);
+            $jobs = app(ShareMediaPreparationJobStore::class);
+            $asset = $jobs->get($this->jobId)['asset'] ?? [];
+            $this->recordFailure(is_array($asset) ? $asset : [], $exception);
+            $this->markFailed($jobs, $exception);
         } catch (Throwable) {
             // The job state may already have expired; do not leak job input.
         }
+    }
+
+    private function recordFailure(array $asset, Throwable $exception): void
+    {
+        app(OperationalErrors::class)->record('share_job', $asset['provider'] ?? 'unknown', $exception instanceof DownloadException ? $exception->publicCode : 'share_unavailable', [
+            ...OperationalErrors::assetContext($asset),
+            'message' => $exception instanceof DownloadException ? $exception->getMessage() : 'Share job failed: '.$exception::class,
+            'http_status' => $exception instanceof DownloadException ? $exception->httpStatus : null,
+            'upstream_status' => $exception instanceof DownloadException ? $exception->upstreamStatus : null,
+        ]);
     }
 
     private function markFailed(ShareMediaPreparationJobStore $jobs, Throwable $exception): void

@@ -41,7 +41,7 @@ final class OperationalReportEmailTest extends TestCase
         foreach (['YouTube', 'Facebook', 'ZZ · Unknown', 'TR', 'invalid_url', 'rate_limited', '1.0 MiB', 'Activity', 'System &amp; operations'] as $text) {
             $mail->assertSeeInHtml($text, false);
         }
-        $mail->assertDontSeeInHtml('Unknown / unclassified', false);
+        $mail->assertSeeInHtml('Unknown / unclassified', false);
         $mail->assertSeeInText('Daily · last 24 hours');
         foreach (['private.example', 'do-not-render', '203.0.113.99', '<script', '<svg', '<canvas', '<img'] as $text) {
             $this->assertStringNotContainsString($text, $mail->render());

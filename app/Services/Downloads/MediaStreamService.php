@@ -2,6 +2,7 @@
 
 namespace App\Services\Downloads;
 
+use App\Services\Analytics\OperationalErrors;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -65,6 +66,7 @@ final class MediaStreamService
                 'upstream_unavailable',
                 502,
                 'The media source could not be downloaded.',
+                upstreamStatus: $response->status(),
             );
         }
 
@@ -75,6 +77,7 @@ final class MediaStreamService
                 'unsupported_media_type',
                 422,
                 'The media source returned an unsupported file type.',
+                upstreamStatus: $response->status(),
             );
         }
 
@@ -167,7 +170,7 @@ final class MediaStreamService
 
         $body = $response->toPsrResponse()->getBody();
 
-        return response()->stream(function () use ($body, $downstreamLength, $limit): void {
+        return response()->stream(function () use ($body, $downstreamLength, $limit, $asset, $provider): void {
             $sent = 0;
             try {
                 while (($downstreamLength === null || $sent < $downstreamLength) && ! $body->eof()) {
@@ -194,6 +197,12 @@ final class MediaStreamService
                         ob_flush();
                     }
                     flush();
+                }
+                if (! connection_aborted() && ($sent > $limit || ($downstreamLength !== null && $sent < $downstreamLength))) {
+                    app(OperationalErrors::class)->record('download_stream', $provider, 'incomplete_stream', [
+                        ...OperationalErrors::assetContext($asset),
+                        'message' => 'Media stream ended before the expected byte count or exceeded the limit.',
+                    ]);
                 }
             } finally {
                 $body->close();

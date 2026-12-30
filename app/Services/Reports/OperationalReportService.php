@@ -5,6 +5,7 @@ namespace App\Services\Reports;
 use App\Mail\OperationalReport;
 use App\Models\AdminReportDelivery;
 use App\Models\User;
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Analytics\UsageMetrics;
 use App\Services\Operations\OperationsService;
 use App\Services\Settings\ApplicationSettings;
@@ -29,7 +30,12 @@ final class OperationalReportService
         }
         $summary = app(UsageMetrics::class)->summary($hours);
         $snapshot = app(OperationsService::class)->snapshot();
-        $report = app(OperationalReportData::class)->build($summary, $snapshot, $hours, $timezone);
+        try {
+            $details = app(OperationalErrors::class)->collect(now()->subHours($hours)->startOfHour(), now(), $timezone);
+        } catch (\Throwable) {
+            $details = ['rows' => [], 'incomplete' => true];
+        }
+        $report = app(OperationalReportData::class)->build($summary, $snapshot, $hours, $timezone, $details);
 
         try {
             Mail::to($recipient)->send(new OperationalReport($report));
