@@ -214,6 +214,7 @@ async def extract(payload: ExtractRequest, request: Request) -> JSONResponse:
                     "capabilities": result.capabilities,
                     "provider_maturity": result.maturity,
                     "warnings": result.warnings,
+                    **({"diagnostics": result.diagnostics} if result.diagnostics else {}),
                 }
             },
             headers={"X-Request-ID": request_id},

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Downloads;
 
 use App\Http\Controllers\Controller;
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Analytics\UsageMetrics;
 use App\Services\Downloads\DownloadAssetStore;
 use App\Services\Downloads\DownloadException;
@@ -23,6 +24,8 @@ final class DownloadController extends Controller
         YouTubeSourceResolver $youtube,
         UsageMetrics $metrics,
     ): StreamedResponse|BinaryFileResponse|JsonResponse {
+        $asset = [];
+        $provider = 'unknown';
         try {
             $asset = $store->resolve($token);
             $provider = is_string($asset['provider'] ?? null) ? $asset['provider'] : 'unknown';
@@ -72,11 +75,16 @@ final class DownloadController extends Controller
                 );
             }
 
+            $response = $streamer->stream($asset, $request->header('Range'));
             $metrics->record($request, 'download', true, $provider);
 
-            return $streamer->stream($asset, $request->header('Range'));
+            return $response;
         } catch (DownloadException $exception) {
-            $metrics->record($request, 'download', false, 'unknown', $exception->publicCode);
+            $metrics->record($request, 'download', false, $provider, $exception->publicCode, [
+                ...OperationalErrors::assetContext($asset),
+                'message' => $exception->getMessage(), 'http_status' => $exception->httpStatus,
+                'upstream_status' => $exception->upstreamStatus,
+            ]);
 
             return response()->json([
                 'error' => [
@@ -84,6 +92,13 @@ final class DownloadController extends Controller
                     'message' => $exception->getMessage(),
                 ],
             ], $exception->httpStatus, $exception->headers);
+        } catch (\Throwable $exception) {
+            $metrics->record($request, 'download', false, $provider, 'internal_error', [
+                ...OperationalErrors::assetContext($asset),
+                'message' => 'Unexpected download failure: '.$exception::class, 'http_status' => 500,
+            ]);
+
+            throw $exception;
         }
     }
 }

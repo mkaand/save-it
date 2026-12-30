@@ -2,22 +2,28 @@
 
 namespace App\Services\Reports;
 
+use App\Services\Analytics\OperationalErrors;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 final class OperationalReportData
 {
     /** @param array<string, mixed> $summary @param array<string, mixed> $snapshot */
-    public function build(array $summary, array $snapshot, int $hours, string $timezone): array
+    public function build(array $summary, array $snapshot, int $hours, string $timezone, array $details = []): array
     {
         $generated = CarbonImmutable::now($timezone);
         $rows = $summary['rows'];
         $total = (int) $summary['total'];
         $failed = (int) $summary['failed'];
         $jobs = (int) $snapshot['queue']['failed_jobs'];
-        $status = $jobs > 0 ? 'Review needed' : ($failed > 0 ? 'Activity with errors' : ($total > 0 ? 'No reported errors' : 'No recorded activity'));
+        $diagnostics = $details['rows'] ?? [];
+        $counted = count(array_filter($diagnostics, fn (array $row): bool => ($row['fallback'] ?? null) !== 'successful'
+            && in_array($row['operation'] ?? null, ['analyze', 'download', 'job_create', 'share_preparation', 'rate_limit_hit'], true)));
+        $missing = max(0, $failed - $counted);
+        $incomplete = (bool) ($details['incomplete'] ?? false);
+        $status = $jobs > 0 || $incomplete ? 'Review needed' : ($failed > 0 || $diagnostics !== [] ? 'Activity with errors' : ($total > 0 ? 'No reported errors' : 'No recorded activity'));
         $labels = ['youtube' => 'YouTube', 'youtube_shorts' => 'YouTube Shorts', 'x' => 'X', 'instagram' => 'Instagram', 'linkedin' => 'LinkedIn', 'pinterest' => 'Pinterest', 'tiktok' => 'TikTok', 'facebook' => 'Facebook'];
-        $providerRows = $rows->where('provider', '!=', 'unknown');
+        $providerRows = $rows->filter(fn ($row): bool => $row->provider !== 'unknown' || ! $row->successful);
         $providerTotal = (int) $providerRows->sum('count');
         $providers = $providerRows->groupBy('provider')->map(function (Collection $items, string $provider) use ($labels, $providerTotal): array {
             $count = (int) $items->sum('count');
@@ -56,7 +62,12 @@ final class OperationalReportData
             'generated' => $generated->format('M j, Y H:i T'),
             'timezone' => $timezone,
             'status' => $status,
-            'warning' => $jobs > 0 || $failed > 0,
+            'warning' => $jobs > 0 || $failed > 0 || $diagnostics !== [] || $incomplete,
+            'error_details' => array_slice($diagnostics, 0, 10),
+            'error_detail_count' => count($diagnostics),
+            'error_details_missing' => $missing,
+            'error_details_incomplete' => $incomplete,
+            'error_csv' => count($diagnostics) > 10 ? OperationalErrors::csv($diagnostics) : null,
             'total' => $total,
             'success' => (int) $summary['success'],
             'errors_count' => $failed,

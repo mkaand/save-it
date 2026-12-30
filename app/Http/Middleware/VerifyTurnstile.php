@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Analytics\UsageMetrics;
 use App\Services\Settings\Turnstile;
 use Closure;
 use Illuminate\Http\JsonResponse;
@@ -15,6 +16,10 @@ final class VerifyTurnstile
     public function handle(Request $request, Closure $next): Response
     {
         if (! $this->turnstile->verify($request)) {
+            app(UsageMetrics::class)->record($request, 'analyze', false, 'unknown', 'challenge_failed', [
+                'message' => 'Security verification failed.', 'http_status' => 422,
+            ]);
+
             return new JsonResponse(['error' => ['code' => 'challenge_failed', 'message' => 'Security verification failed. Please try again.']], 422);
         }
 

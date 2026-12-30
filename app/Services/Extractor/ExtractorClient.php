@@ -3,6 +3,7 @@
 namespace App\Services\Extractor;
 
 use App\Enums\MediaPlatform;
+use App\Services\Analytics\OperationalErrors;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -36,7 +37,58 @@ final class ExtractorClient
             );
         }
 
-        return $this->mapResponse($response, $requestId);
+        try {
+            $result = $this->mapResponse($response, $requestId);
+        } catch (ExtractorException $exception) {
+            throw new ExtractorException(
+                $exception->publicCode, $exception->httpStatus, $requestId, $exception->getMessage(),
+                $this->diagnostic($response, $requestId, $exception->publicCode, $exception->getMessage()),
+            );
+        } catch (InvalidArgumentException $exception) {
+            throw new ExtractorInputException(
+                $exception->getMessage(),
+                $this->diagnostic($response, $requestId, 'invalid_url', $exception->getMessage()),
+            );
+        }
+
+        // Diagnostic fields are internal; do not put them into the public analysis.
+        if ($result->platform === MediaPlatform::X && ($result->metadata['extraction_source'] ?? null) === 'alternate') {
+            $failure = $response->json('data.diagnostics.primary_failure');
+            if (is_array($failure)) {
+                app(OperationalErrors::class)->record('analyze', 'x', is_string($failure['code'] ?? null) ? $failure['code'] : 'primary_failed', [
+                    'url' => $url,
+                    'source' => 'direct',
+                    'message' => $failure['message'] ?? null,
+                    'upstream_status' => $failure['upstream_status'] ?? null,
+                    'request_id' => $requestId,
+                    'fallback' => 'successful',
+                ]);
+            }
+        }
+
+        return $result;
+    }
+
+    private function diagnostic(Response $response, string $requestId, string $code, string $message): array
+    {
+        $body = $response->json('error');
+        $details = is_array($body) && is_array($body['details'] ?? null) ? $body['details'] : [];
+        $primary = is_array($details['primary_failure'] ?? null) ? $details['primary_failure'] : [];
+        $technical = is_array($body) && is_string($body['message'] ?? null) ? $body['message'] : $message;
+        if (is_string($primary['code'] ?? null) && is_string($primary['message'] ?? null)) {
+            $technical = 'Primary: '.$primary['code'].' (HTTP '.(is_int($primary['upstream_status'] ?? null) ? $primary['upstream_status'] : 'unknown').') — '.$primary['message'].'; Alternative: '.$technical;
+        }
+
+        return [
+            'provider' => is_string($details['provider'] ?? null) ? $details['provider'] : 'unknown',
+            'code' => is_array($body) && is_string($body['code'] ?? null) ? $body['code'] : $code,
+            'message' => $technical,
+            'http_status' => $response->status(),
+            'upstream_status' => $details['upstream_status'] ?? null,
+            'request_id' => $requestId,
+            'source' => $details['source'] ?? (isset($details['provider']) && $details['provider'] !== 'x' ? 'direct' : null),
+            'fallback' => $primary !== [] ? 'failed' : null,
+        ];
     }
 
     private function mapResponse(Response $response, string $requestId): ExtractorRecognition

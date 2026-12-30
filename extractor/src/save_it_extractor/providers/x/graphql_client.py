@@ -62,7 +62,12 @@ def variables(post_id: str) -> dict:
 async def _json(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> dict:
     async with client.stream(method, url, **kwargs) as response:
         if response.status_code != 200 or response.is_redirect:
-            raise ProviderError("upstream_unavailable", "X metadata is unavailable.", 503)
+            raise ProviderError(
+                "upstream_unavailable",
+                "X metadata is unavailable.",
+                503,
+                {"upstream_status": response.status_code},
+            )
         try:
             body = await read_limited(response, settings.x_max_metadata_bytes)
             result = json.loads(body)

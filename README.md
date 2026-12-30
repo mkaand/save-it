@@ -128,3 +128,21 @@ Save It is available under the [MIT License](LICENSE). Platform names and marks
 belong to their respective owners and do not imply endorsement or affiliation.
 The project is maintained by [@mkaand](https://github.com/mkaand) with AI-assisted
 development support from OpenAI ChatGPT and Codex.
+
+
+### Administrator operational diagnostics
+
+Daily and weekly operational emails include a detailed error log, submitted post URL
+(with sensitive query keys, URL credentials and fragments removed or masked), provider,
+operation, technical error, available HTTP statuses, request ID, application version,
+and recovered X primary-source failures. Background preparation errors and incomplete
+media streams are reported separately from aggregate operation totals. If a report
+contains more than ten diagnostic events it also attaches all retained events as CSV.
+
+Diagnostic records are private to the configured report recipient and stored in
+`storage/app/private/operational-errors/` on the existing shared storage mount,
+not the analytics database. They are capped at 1 MiB per UTC day (the report explicitly
+flags truncated or unreadable journals) and cleaned by the existing scheduled cleanup
+after 30 days. Previous aggregate-only errors and expired or malformed download tokens
+may not have a recoverable source URL. No database migration or updater configuration
+change is required. Email copies are subject to the recipient's own mailbox retention.

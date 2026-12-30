@@ -10,8 +10,18 @@ use Illuminate\Support\Facades\Schema;
 
 final class UsageMetrics
 {
-    public function record(Request $request, string $operation, bool $successful, string $provider = 'unknown', ?string $errorCode = null): void
+    public function record(Request $request, string $operation, bool $successful, string $provider = 'unknown', ?string $errorCode = null, array $diagnostic = []): void
     {
+        try {
+            if (! $successful) {
+                $diagnostic['url'] ??= $request->input('url');
+                $provider = OperationalErrors::provider($diagnostic['url'], $provider);
+                app(OperationalErrors::class)->record($operation, $provider, $errorCode ?? 'unknown', $diagnostic);
+            }
+        } catch (\Throwable) {
+            // Still attempt aggregate metrics when diagnostics are unavailable.
+        }
+
         try {
             if (! Schema::hasTable('usage_metric_buckets')) {
                 return;

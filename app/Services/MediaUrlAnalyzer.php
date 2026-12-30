@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\MediaPlatform;
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Downloads\DownloadAssetStore;
 use App\Services\Downloads\YouTubeOutputSelector;
 use App\Services\Extractor\ExtractorClient;
@@ -267,7 +268,7 @@ final class MediaUrlAnalyzer
                     ],
                 ];
             }
-            $token = $this->downloads->issue($payload);
+            $token = $this->downloads->issue([...$payload, ...$this->diagnosticContext($recognition)]);
             $outputs[] = [
                 'id' => "youtube-video-{$format['format_id']}",
                 'label' => strtoupper((string) $format['container'])." {$resolution}",
@@ -291,6 +292,7 @@ final class MediaUrlAnalyzer
                 ? ' · '.round($format['bitrate_kbps']).' kbps'
                 : '';
             $token = $this->downloads->issue([
+                ...$this->diagnosticContext($recognition),
                 'version' => 1,
                 'mode' => 'youtube_direct',
                 'provider' => 'youtube',
@@ -320,6 +322,7 @@ final class MediaUrlAnalyzer
         if (is_array($mp3Source)) {
             foreach ([128, 192, 256, 320] as $bitrate) {
                 $token = $this->downloads->issue([
+                    ...$this->diagnosticContext($recognition),
                     'version' => 1,
                     'mode' => 'youtube_mp3',
                     'provider' => 'youtube',
@@ -349,6 +352,7 @@ final class MediaUrlAnalyzer
 
         if (is_string($metadata['thumbnail_url'] ?? null)) {
             $token = $this->downloads->issue([
+                ...$this->diagnosticContext($recognition),
                 'version' => 1,
                 'mode' => 'proxy',
                 'provider' => 'youtube',
@@ -556,6 +560,7 @@ final class MediaUrlAnalyzer
             }
             if (count($sources) === count($recognition->assets)) {
                 $token = $this->downloads->issue([
+                    ...$this->diagnosticContext($recognition),
                     'version' => 1,
                     'mode' => 'zip',
                     'provider' => $recognition->platform->value,
@@ -761,9 +766,19 @@ final class MediaUrlAnalyzer
     /** @return array<string, string> */
     private function providerRequestContext(ExtractorRecognition $recognition): array
     {
-        return $recognition->platform === MediaPlatform::TikTok
-            ? ['source_page_url' => $recognition->normalizedUrl]
-            : [];
+        return [
+            ...$this->diagnosticContext($recognition),
+            ...($recognition->platform === MediaPlatform::TikTok ? ['source_page_url' => $recognition->normalizedUrl] : []),
+        ];
+    }
+
+    private function diagnosticContext(ExtractorRecognition $recognition): array
+    {
+        return [
+            'diagnostic_url' => OperationalErrors::safeUrl($recognition->normalizedUrl),
+            'diagnostic_request_id' => $recognition->requestId,
+            'diagnostic_source' => $recognition->metadata['extraction_source'] ?? null,
+        ];
     }
 
     private function downloadFilename(string $title, ?string $mime, int $index): string

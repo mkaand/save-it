@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Downloads;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\PrepareDownloadJob;
+use App\Services\Analytics\OperationalErrors;
 use App\Services\Analytics\UsageMetrics;
 use App\Services\Downloads\DownloadAssetStore;
 use App\Services\Downloads\DownloadException;
@@ -25,6 +26,7 @@ final class DownloadJobController extends Controller
             'token' => ['required', 'string', 'max:160'],
         ]);
 
+        $plan = [];
         try {
             $plan = $tokens->resolve($validated['token']);
             if (! in_array($plan['mode'] ?? null, ['youtube_merge', 'youtube_mp3', 'zip', 'facebook_merge'], true)) {
@@ -53,9 +55,20 @@ final class DownloadJobController extends Controller
                 ],
             ], 202);
         } catch (DownloadException $exception) {
-            $metrics->record($request, 'job_create', false, 'unknown', $exception->publicCode);
+            $metrics->record($request, 'job_create', false, $plan['provider'] ?? 'unknown', $exception->publicCode, [
+                ...OperationalErrors::assetContext($plan),
+                'message' => $exception->getMessage(), 'http_status' => $exception->httpStatus,
+                'upstream_status' => $exception->upstreamStatus,
+            ]);
 
             return $this->error($exception);
+        } catch (\Throwable $exception) {
+            $metrics->record($request, 'job_create', false, $plan['provider'] ?? 'unknown', 'internal_error', [
+                ...OperationalErrors::assetContext($plan),
+                'message' => 'Unexpected job creation failure: '.$exception::class, 'http_status' => 500,
+            ]);
+
+            throw $exception;
         }
     }
 
